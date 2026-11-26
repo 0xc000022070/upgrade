@@ -1421,10 +1421,6 @@ A bar at the bottom of the route, always drawn, above the IME when it is open, l
 
 **Struck:** a `PASTE` cell. The phone's text clipboard reaches the terminal through the IME, and a bar that hides its own cells is not fixed by putting another cell on it. **Struck:** `SUPER` on this bar, which belongs to a compositor and not to a terminal.
 
-### A modifier is armed for one key, for a count, or until it is let go
-
-A tap arms a modifier for exactly one key and then clears it: a soft keyboard cannot hold two keys at once, and that is the rule a modifier cell answers to by default. The chords that end a program are not one key, and a session at a REPL is not a count, so the cell has three answers and the gesture says which.
-
 ### An arrow held down repeats, at the pace a keyboard does
 
 A press on an arrow that stays down sends the arrow, waits 400 ms, and then sends it again every 50 ms until the finger lifts, which is twenty a second — the delay and the rate Android gives its own keys. A tap still sends exactly one. Only the four arrows repeat: a held `ESC`, `TAB` or `END` is almost never meant twice, and a held modifier already means a latch. A drag that turns into a scroll of the row, or a pointer lost to the system, stops the repeat at once. An armed modifier is spent by each arrow that goes, so `SHIFT` for one key shifts the first and not the rest.
@@ -1440,6 +1436,10 @@ The four arrows are not cells on the row. One cell takes their place on the pinn
 **The stick takes the pointer the moment it lands.** Neither the route nor the bar gets a drag that starts on it. Each arrow it sends spends the arming like any other key.
 
 The screen's key strip keeps its four arrow cells: nothing is pinned there.
+
+### A modifier is armed for one key, for a count, or until it is let go
+
+A tap arms a modifier for exactly one key and then clears it: a soft keyboard cannot hold two keys at once, and that is the rule a modifier cell answers to by default. The chords that end a program are not one key, and a session at a REPL is not a count, so the cell has three answers and the gesture says which.
 
 **A downward drag sets a count.** One drag arms the cell at two, another takes it to three, which is the cap; an upward drag walks it back down and past two disarms it. **A long press latches it**, and a tap on a latched cell lets it go — the same tap that arms an unlatched one. A downward drag on a latched cell does nothing, there being nothing above forever, and an upward drag releases it whole. No cell is added to a bar the phone already scrolls, and a user who never drags never sees a count.
 
