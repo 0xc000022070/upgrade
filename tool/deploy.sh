@@ -23,6 +23,9 @@ HEAD is once its turn comes.
 
   stamp [rev]                 <name> <code> <sha> of rev, HEAD by default
   build [rev]                 the release apk of rev, verified; prints its path
+  compile flake name code sha apk
+                              the same build of this tree in place, with the
+                              dev shell of flake, verified and copied to apk
   once [device...]            install on the handsets named, or on every one
                               attached; a handset at or past HEAD is left alone
   watch [device...]           once now, then once more each time HEAD moves.
@@ -107,24 +110,31 @@ build() {
     return 0
   fi
 
+  mkdir -p "$TREE/.dart_tool"
+  find "$TREE" -mindepth 1 -maxdepth 1 ! -name .dart_tool ! -name build -exec rm -rf {} +
+  git -C "$ROOT" archive "$rev" | tar -x -C "$TREE"
+  compile "$TREE" "git+file://$ROOT?rev=$rev" "$name" "$code" "$sha" "$apk"
+  ls -t "$OUT"/upgrade-*.apk | tail -n +3 | xargs -r rm -f
+  echo "$apk"
+}
+
+compile() {
+  local dir=$1 flake=$2 name=$3 code=$4 sha=$5 apk=$6
   local tools="${ANDROID_HOME:?run inside the nix dev shell}/build-tools/37.0.0"
   local want
   want=$(keytool -list -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA256:/ {print $2; exit}' | tr -d : | tr A-F a-f)
   [[ -n $want ]] || die "no debug keystore at $KEYSTORE; set ANDROID_USER_HOME"
   command -v flutter >/dev/null || die "no flutter on PATH; run inside the nix dev shell"
-  mkdir -p "$TREE/.dart_tool"
-  find "$TREE" -mindepth 1 -maxdepth 1 ! -name .dart_tool ! -name build -exec rm -rf {} +
-  git -C "$ROOT" archive "$rev" | tar -x -C "$TREE"
 
-  local built="$TREE/build/app/outputs/flutter-apk/app-release.apk"
+  local built="$dir/build/app/outputs/flutter-apk/app-release.apk"
   rm -f "$built"
   # AGP's incremental compressReleaseAssets fails with "already contains entry" when the
   # asset set changes between runs; packing from scratch costs seconds.
-  rm -rf "$TREE/build/app/intermediates/compressed_assets"
+  rm -rf "$dir/build/app/intermediates/compressed_assets"
   # 9>&-: a daemon the build leaves behind must not keep holding the lock.
   (
-    cd "$TREE" &&
-      nix develop "git+file://$ROOT?rev=$rev" -c env UPGRADE_BUILD="$sha" bash -c \
+    cd "$dir" &&
+      nix develop "$flake" -c env UPGRADE_BUILD="$sha" bash -c \
         'just pub-build && flutter pub get && just gen && just apk-release "$1" "$2"' _ "$name" "$code"
   ) >&2 9>&- || die "the build of $name+$code ($sha) failed"
   [[ -f $built ]] || die "the build of $name+$code ($sha) left no apk"
@@ -136,8 +146,6 @@ build() {
   [[ $cert == "$want" ]] || die "apk signed by $cert, not $KEYSTORE ($want)"
 
   cp "$built" "$apk"
-  ls -t "$OUT"/upgrade-*.apk | tail -n +3 | xargs -r rm -f
-  echo "$apk"
 }
 
 handsets() {
@@ -508,6 +516,7 @@ build)
   lock
   build "$rev"
   ;;
+compile) compile "$ROOT" "${@:2}" ;;
 once) once no "" "${@:2}" ;;
 watch) watch "${@:2}" ;;
 -h | --help)

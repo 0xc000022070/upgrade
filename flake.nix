@@ -63,6 +63,11 @@
           }
         ) hostScenarios;
 
+      chi = import ./nix/chi.nix {
+        pkgs = nixpkgs.legacyPackages.${system};
+        src = self;
+      };
+
       app = pkg: description: {
         type = "app";
         program = lib.getExe pkg;
@@ -70,9 +75,17 @@
       };
     in
     {
-      packages = lib.recursiveUpdate (lib.genAttrs engineSystems (system: {
-        engine = nixpkgs.legacyPackages.${system}.callPackage ./nix/engine/package.nix { };
-      })) (lib.mapAttrs (hostSystem: _: hostTools hostSystem) guestSystems);
+      inherit (chi) pipelines routines recipes;
+
+      packages = lib.foldl' lib.recursiveUpdate { } [
+        (lib.genAttrs engineSystems (system: {
+          engine = nixpkgs.legacyPackages.${system}.callPackage ./nix/engine/package.nix { };
+        }))
+        (lib.mapAttrs (hostSystem: _: hostTools hostSystem) guestSystems)
+        { ${system} = chi.packages; }
+      ];
+
+      checks.${system}.pipeline-deploy = chi.check;
 
       apps = lib.mapAttrs (
         hostSystem: _:
