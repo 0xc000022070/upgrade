@@ -23,8 +23,6 @@ class SettingsRepository {
   static const themeSystem = 'theme_system';
   static const theme = 'theme';
 
-  static const whisperLanguage = 'whisper_language';
-
   static const shellBarLayout = 'shell_bar_layout';
 
   static const phoneLinuxHosts = 'phone_linux_host';

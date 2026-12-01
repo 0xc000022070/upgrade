@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import io.flutter.plugin.common.MethodChannel
-import java.io.ByteArrayOutputStream
 import kotlin.math.log10
 import kotlin.math.sqrt
 
@@ -21,7 +20,6 @@ class Recorder(private val channel: MethodChannel) {
     private val main = Handler(Looper.getMainLooper())
     private var record: AudioRecord? = null
     private var reader: Thread? = null
-    private val pcm = ByteArrayOutputStream()
 
     @Volatile private var running = false
 
@@ -50,7 +48,6 @@ class Recorder(private val channel: MethodChannel) {
             made.release()
             return false
         }
-        synchronized(pcm) { pcm.reset() }
         try {
             made.startRecording()
         } catch (_: IllegalStateException) {
@@ -63,15 +60,7 @@ class Recorder(private val channel: MethodChannel) {
         return true
     }
 
-    fun finish(): ByteArray? {
-        if (!halt()) return null
-        return synchronized(pcm) { pcm.toByteArray().also { pcm.reset() } }
-    }
-
-    fun discard() {
-        halt()
-        synchronized(pcm) { pcm.reset() }
-    }
+    fun finish(): Boolean = halt()
 
     fun cut() {
         if (record == null || !running) return
@@ -99,6 +88,7 @@ class Recorder(private val channel: MethodChannel) {
         val bytes = ByteArray(buffer.size * 2)
         val cap = MAX_RECORD_SECONDS * RECORD_RATE * 2
         var levelAt = 0L
+        var total = 0
         while (running) {
             val count = made.read(buffer, 0, buffer.size)
             if (count <= 0) continue
@@ -109,16 +99,14 @@ class Recorder(private val channel: MethodChannel) {
                 bytes[2 * i + 1] = (sample shr 8 and 0xff).toByte()
                 sum += sample.toDouble() * sample
             }
-            val full = synchronized(pcm) {
-                pcm.write(bytes, 0, count * 2)
-                pcm.size() >= cap
-            }
+            emit(mapOf("type" to "pcm", "data" to bytes.copyOf(count * 2)))
+            total += count * 2
             val now = SystemClock.uptimeMillis()
             if (now - levelAt >= RECORD_LEVEL_EVERY_MS) {
                 levelAt = now
                 emit(mapOf("type" to "level", "level" to level(sum / count)))
             }
-            if (full) main.post { cut() }
+            if (total >= cap) main.post { cut() }
         }
     }
 

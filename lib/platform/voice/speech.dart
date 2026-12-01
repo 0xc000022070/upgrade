@@ -10,24 +10,15 @@ sealed class SpeechEvent {
 
   static SpeechEvent? parse(Object? arguments) {
     if (arguments is! Map) return null;
-    final text = arguments['text'];
     final level = arguments['level'];
+    final data = arguments['data'];
     return switch (arguments['type']) {
       'level' when level is num => SpeechLevel(level.toDouble().clamp(0, 1)),
-      'partial' when text is String => SpeechPartial(text),
-      'final' when text is String => SpeechSettled(text),
-      'failed' => SpeechFailed(denied: text == 'denied'),
-      'end' => const SpeechEnded(),
+      'pcm' when data is Uint8List => SpeechPcm(data),
       'cut' => const SpeechCut(),
       _ => null,
     };
   }
-}
-
-final class SpeechPartial extends SpeechEvent {
-  const SpeechPartial(this.text);
-
-  final String text;
 }
 
 final class SpeechLevel extends SpeechEvent {
@@ -36,20 +27,10 @@ final class SpeechLevel extends SpeechEvent {
   final double level;
 }
 
-final class SpeechSettled extends SpeechEvent {
-  const SpeechSettled(this.text);
+final class SpeechPcm extends SpeechEvent {
+  const SpeechPcm(this.data);
 
-  final String text;
-}
-
-final class SpeechFailed extends SpeechEvent {
-  const SpeechFailed({required this.denied});
-
-  final bool denied;
-}
-
-final class SpeechEnded extends SpeechEvent {
-  const SpeechEnded();
+  final Uint8List data;
 }
 
 final class SpeechCut extends SpeechEvent {
@@ -71,29 +52,20 @@ abstract final class Speech {
     if (event != null) _events.add(event);
   }
 
-  static Future<SpeechStart> start() => _start('start');
-
-  static Future<SpeechStart> record() => _start('record');
-
-  /// No recording reads as RECORDING FAILED to the caller.
-  static Future<Uint8List?> finish() =>
-      failSoft(() => _channel.invokeMethod<Uint8List>('finish'), null);
-
-  static Future<void> discard() => _quietly('discard');
-
-  static Future<SpeechStart> _start(String method) async {
+  static Future<SpeechStart> record() async {
     final answer = await failSoft(
-      () => _channel.invokeMethod<String>(method),
+      () => _channel.invokeMethod<String>('record'),
       null,
     );
     return SpeechStart.values.asNameMap()[answer] ?? SpeechStart.unavailable;
   }
 
-  static Future<void> stop() => _quietly('stop');
-
-  static Future<void> cancel() => _quietly('cancel');
+  static Future<bool> finish() => failSoft(
+    () async => await _channel.invokeMethod<bool>('finish') ?? false,
+    false,
+  );
 
   /// No caller can act on a failure, and the row's × still resets a stuck one.
-  static Future<void> _quietly(String method) =>
-      failSoft(() => _channel.invokeMethod<void>(method), null);
+  static Future<void> discard() =>
+      failSoft(() => _channel.invokeMethod<void>('discard'), null);
 }

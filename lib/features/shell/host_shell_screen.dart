@@ -16,7 +16,7 @@ import 'package:upgrade/application/providers.dart';
 import 'package:upgrade/application/shell/path_scan.dart';
 import 'package:upgrade/application/phone_linux.dart';
 import 'package:upgrade/application/shell/shell_font.dart';
-import 'package:upgrade/application/whisper.dart';
+import 'package:upgrade/application/voice_pack.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/data/repositories/path_repository.dart';
 import 'package:upgrade/data/repositories/settings_repository.dart';
@@ -160,11 +160,11 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
     _clips.addListener(_rebuild);
     _dictation = ShellDictation(
       onWords: _onWords,
-      whisper: ref.read(whisperProvider),
+      voice: ref.read(voiceProvider),
     )..addListener(_rebuild);
     ref.listenManual(
-      whisperLeadingProvider,
-      (_, model) => _dictation.model = model,
+      voicePackProvider,
+      (_, pack) => _dictation.pack = pack,
       fireImmediately: true,
     );
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
@@ -275,6 +275,15 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
       );
     });
     _suggestVoiceSend(session);
+  }
+
+  VoiceDraft? _liveDraft(ShellSession? active) {
+    if (active == null || !_dictation.hearing || _dictation.session != active) {
+      return null;
+    }
+    final draft = active.voiceDraft;
+    final agent = draft?.agent ?? shellAgent(active, _agentsOn(active.host));
+    return agent == null ? null : (agent: agent, text: draft?.text ?? '');
   }
 
   void _suggestVoiceSend(ShellSession session) {
@@ -947,6 +956,7 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                 : null;
             final diffTargets = _diffTargets();
             _askRepository(active);
+            final liveDraft = _liveDraft(active);
             return Column(
               children: [
                 SheetGrip(
@@ -1051,7 +1061,10 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                       ),
                       if (_dictation.showing)
                         Positioned.fill(
-                          child: VoiceFloat(dictation: _dictation),
+                          child: VoiceFloat(
+                            dictation: _dictation,
+                            preview: liveDraft == null,
+                          ),
                         ),
                     ],
                   ),
@@ -1061,10 +1074,11 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                     session: active,
                     onClose: () => setState(() => _searching = false),
                   ),
-                if (active?.voiceDraft case final draft?)
+                if (liveDraft ?? active?.voiceDraft case final draft?)
                   VoiceComposer(
                     key: ValueKey('shell-voice-composer-${active!.mark}'),
                     draft: draft,
+                    live: liveDraft == null ? null : _dictation.heard,
                     onEdit: (text) => _onDraftEdit(active, text),
                     onCancel: () => _onDraftCancel(active),
                     onSend: () => _onDraftSend(active),

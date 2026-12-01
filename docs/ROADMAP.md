@@ -101,7 +101,7 @@ Do not treat old screenshots from the Dazzle-named build as proof for the curren
 These affect contributors and emulator automation, not the product’s public feature set. Keep them visible, but do not hold the app release for them unless they block the validation above.
 
 - The `phone` CLI has trouble targeting Flutter text fields. The existing host-fixture helper avoids that path for SSH setup.
-- Emulator voice tests lack a repeatable microphone-audio source. Current coverage checks draft state and the empty-audio path, not Android speech recognition end to end.
+- Emulator voice tests lack a repeatable microphone-audio source. Current coverage checks draft state and the empty-audio path, not speech recognition end to end.
 - A clean development machine builds the host VM closure on first boot. A binary cache or prebuilt closure would reduce contributor setup time.
 
 ## Stage 4: make the release easy to understand

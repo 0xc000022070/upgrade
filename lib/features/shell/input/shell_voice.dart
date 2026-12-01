@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:upgrade/platform/herdr/agent_kind.dart';
-import 'package:upgrade/application/whisper.dart';
+import 'package:upgrade/application/voice_pack.dart';
 import 'package:upgrade/design/components/cell_divider.dart';
 import 'package:upgrade/design/components/close_target.dart';
 import 'package:upgrade/design/components/dot_spinner.dart';
@@ -19,7 +19,7 @@ import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/design/tokens.dart';
 import 'package:upgrade/platform/herdr/herdr_client.dart';
 import 'package:upgrade/platform/voice/speech.dart';
-import 'package:upgrade/platform/voice/whisper.dart';
+import 'package:upgrade/platform/voice/voice_pack.dart';
 import 'package:upgrade/features/home/agent_mark.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 
@@ -29,24 +29,20 @@ const _failureShown = Duration(seconds: 2);
 
 const _adviceShown = Duration(seconds: 5);
 
-const _endWait = Duration(seconds: 5);
-
 const _micDenied = 'MIC DENIED';
 
-const _noRecognizer = 'NO RECOGNIZER';
-
-const _phoneFailed = 'PHONE RECOGNIZER FAILED';
+const _noPack = 'NO VOICE PACK';
 
 const _recordingFailed = 'RECORDING FAILED';
 
-const _whisperFailed = 'WHISPER FAILED';
+const _voiceFailed = 'VOICE FAILED';
 
-const _getWhisper = 'GET WHISPER IN SYS\u00a0·\u00a0VOICE';
+const _getPack = 'GET THE VOICE PACK IN SYS\u00a0·\u00a0VOICE';
 
 const _advice = {
   _micDenied: 'ALLOW THE MICROPHONE IN ANDROID SETTINGS',
   _recordingFailed: 'TRY AGAIN',
-  _whisperFailed: 'TRY AGAIN',
+  _voiceFailed: 'TRY AGAIN',
 };
 
 const _returnAfterPaste = Duration(milliseconds: 80);
@@ -82,6 +78,7 @@ AgentKind? paneAgent(ShellSession session, Iterable<AgentSnapshot> agents) {
 }
 
 String appendWords(String draft, String words) {
+  if (words.isEmpty) return draft;
   final head = draft.trimRight();
   return head.isEmpty ? words : '$head $words';
 }
@@ -95,7 +92,7 @@ const _quiet = (0.0, 0.0, 0.0);
 class ShellDictation extends ChangeNotifier {
   ShellDictation({
     required this.onWords,
-    this.whisper,
+    this.voice,
     Stream<SpeechEvent>? events,
   }) {
     _events = (events ?? Speech.events).listen(_onEvent);
@@ -103,13 +100,14 @@ class ShellDictation extends ChangeNotifier {
 
   final void Function(ShellSession session, String words) onWords;
 
-  final Transcriber? Function()? whisper;
+  final Transcriber? Function()? voice;
 
   late final StreamSubscription<SpeechEvent> _events;
 
   var _phase = _Phase.idle;
   var _run = 0;
-  Transcriber? _whisper;
+  Transcriber? _voice;
+  StreamSubscription<Heard>? _hears;
   ShellSession? _session;
   Timer? _hold;
   bool _held = false;
@@ -124,9 +122,6 @@ class ShellDictation extends ChangeNotifier {
   final _levels = ValueNotifier<VoiceLevels>(_quiet);
   Future<void> _heard = Future.value();
   var _hearing = 0;
-  var _endsOwed = 0;
-  Timer? _owed;
-  var _resumeOwed = false;
 
   ValueListenable<VoiceLevels> get levels => _levels;
 
@@ -152,24 +147,23 @@ class ShellDictation extends ChangeNotifier {
 
   String get partial => _partial;
 
+  String get heard => appendWords(settled, _partial.trim());
+
   String? get failure => _failure;
 
-  WhisperState _model = const WhisperOff();
+  VoicePackState _pack = const VoicePackOff();
 
-  set model(WhisperState model) {
-    _model = model;
-    if (_phase == _Phase.failed && _whisperAdvice) notifyListeners();
+  set pack(VoicePackState pack) {
+    _pack = pack;
+    if (_phase == _Phase.failed && _failure == _noPack) notifyListeners();
   }
 
-  bool get _whisperAdvice =>
-      _failure == _noRecognizer || _failure == _phoneFailed;
-
-  String? get advice => _whisperAdvice
-      ? switch (_model) {
-          WhisperReady() => 'TRY AGAIN',
-          WhisperFetching(:final progress) =>
-            'WHISPER DOWNLOADING\u00a0·\u00a0${(progress * 100).floor()}%',
-          WhisperOff() => _getWhisper,
+  String? get advice => _failure == _noPack
+      ? switch (_pack) {
+          VoicePackReady() => 'TRY AGAIN',
+          VoicePackFetching(:final progress) =>
+            'VOICE PACK DOWNLOADING\u00a0·\u00a0${(progress * 100).floor()}%',
+          VoicePackOff() => _getPack,
         }
       : _advice[_failure];
 
@@ -184,23 +178,25 @@ class ShellDictation extends ChangeNotifier {
     }
     if (hearing) return;
     _reset(notify: false);
+    final voice = _voice = this.voice?.call();
+    if (voice == null) {
+      _fail(_noPack);
+      return;
+    }
     _phase = _Phase.starting;
     _session = session;
     _hold = Timer(voiceHold, () => _held = true);
-    final whisper = _whisper = this.whisper?.call();
-    whisper?.warm();
+    voice.warm();
+    _hears = voice.heard.listen(_onHeard);
     await _begin();
   }
 
   Future<void> _begin() async {
-    final whisper = _whisper;
     final run = _run;
     notifyListeners();
-    final answer = await (whisper != null ? Speech.record() : Speech.start());
+    final answer = await Speech.record();
     if (_phase != _Phase.starting || run != _run) {
-      if (answer == SpeechStart.listening) {
-        unawaited(whisper != null ? Speech.discard() : Speech.cancel());
-      }
+      if (answer == SpeechStart.listening) unawaited(Speech.discard());
       return;
     }
     switch (answer) {
@@ -220,7 +216,7 @@ class ShellDictation extends ChangeNotifier {
       case SpeechStart.denied:
         _refused(_micDenied);
       case SpeechStart.unavailable:
-        _refused(whisper != null ? _recordingFailed : _noRecognizer);
+        _refused(_recordingFailed);
     }
   }
 
@@ -232,7 +228,7 @@ class ShellDictation extends ChangeNotifier {
   void _wrapUp() {
     _phase = _Phase.finishing;
     notifyListeners();
-    _whisper != null ? _settle() : _finish();
+    _settle();
   }
 
   void lift() {
@@ -259,32 +255,11 @@ class ShellDictation extends ChangeNotifier {
     _phase = _Phase.paused;
     _levels.value = _quiet;
     notifyListeners();
-    if (_whisper != null) {
-      _collect();
-    } else {
-      _stop();
-    }
-  }
-
-  void _stop() {
-    _endsOwed++;
-    unawaited(Speech.stop());
-    final run = _run;
-    _owed?.cancel();
-    _owed = Timer(_endWait, () {
-      if (run != _run || _endsOwed == 0) return;
-      unawaited(Speech.cancel());
-      _endsOwed = 1;
-      _ended();
-    });
+    _collect();
   }
 
   void resume() {
     if (_phase != _Phase.paused) return;
-    if (_endsOwed > 0) {
-      _resumeOwed = true;
-      return;
-    }
     _phase = _Phase.starting;
     _failure = null;
     _liftedHeld = false;
@@ -298,21 +273,12 @@ class ShellDictation extends ChangeNotifier {
         _phase = _Phase.finishing;
         _levels.value = _quiet;
         notifyListeners();
-        if (_whisper != null) {
-          _collect();
-          _settle();
-        } else {
-          _stop();
-        }
+        _collect();
+        _settle();
       case _Phase.paused:
         _phase = _Phase.finishing;
-        _resumeOwed = false;
         notifyListeners();
-        if (_whisper != null) {
-          _settle();
-        } else if (_endsOwed == 0) {
-          _finish();
-        }
+        _settle();
       case _Phase.starting:
         _liftedHeld = true;
       case _Phase.idle || _Phase.finishing || _Phase.failed:
@@ -321,32 +287,30 @@ class ShellDictation extends ChangeNotifier {
   }
 
   void cancel() {
-    if (hearing) unawaited(_drop());
+    if (hearing) _drop();
     _reset();
   }
 
-  Future<void> _drop() => _whisper != null ? Speech.discard() : Speech.cancel();
+  void _drop() {
+    unawaited(Speech.discard());
+    _voice?.drop();
+  }
 
   void _collect() {
-    final whisper = _whisper!;
+    final voice = _voice!;
     final run = _run;
-    final pcm = Speech.finish();
+    final recorded = Speech.finish();
     _hearing++;
     _heard = _heard
         .then((_) async {
-          final recorded = await pcm;
-          if (run != _run) return;
-          if (recorded == null) {
-            _failure = _recordingFailed;
+          if (!await recorded) {
+            if (run == _run) _failure = _recordingFailed;
             return;
           }
-          final samples = pcmSamples(recorded);
-          if (!heardAnything(samples)) return;
           try {
-            final text = spokenText(await whisper.transcribe(samples));
-            if (run == _run && text.isNotEmpty) _settled.add(text);
+            await voice.flush();
           } on Object {
-            if (run == _run) _failure = _whisperFailed;
+            if (run == _run) _failure = _voiceFailed;
           }
         })
         .whenComplete(() {
@@ -373,51 +337,36 @@ class ShellDictation extends ChangeNotifier {
         if (_phase != _Phase.listening) return;
         final (latest, before, _) = _levels.value;
         _levels.value = (level, latest, before);
-        return;
-      case SpeechPartial(:final text):
-        _partial = text;
-      case SpeechSettled(:final text):
-        _settled.add(text);
-        _partial = '';
-      case SpeechFailed(:final denied):
-        _failure = denied ? _micDenied : _phoneFailed;
-      case SpeechEnded():
-        _ended();
-        return;
+      case SpeechPcm(:final data):
+        _voice?.feed(data);
       case SpeechCut():
-        if (_phase != _Phase.listening) return;
-        _latched ? pause() : done();
-        return;
+        _interrupt();
+    }
+  }
+
+  void _interrupt() {
+    if (_phase != _Phase.listening) return;
+    _latched ? pause() : done();
+  }
+
+  void _onHeard(Heard heard) {
+    if (!hearing) return;
+    switch (heard) {
+      case HeardPartial(:final text):
+        _partial = text;
+      case HeardSettled(:final text):
+        if (text.isNotEmpty) _settled.add(text);
+        _partial = '';
+      case HeardFailed():
+        _failure = _voiceFailed;
+        _interrupt();
     }
     notifyListeners();
   }
 
-  void _ended() {
-    final partial = _partial.trim();
-    if (partial.isNotEmpty) _settled.add(partial);
-    _partial = '';
-    if (_endsOwed > 0) _endsOwed--;
-    if (_endsOwed == 0) _owed?.cancel();
-    switch (_phase) {
-      case _Phase.finishing when _endsOwed == 0:
-        _finish();
-      case _Phase.listening when _latched && _failure != _micDenied:
-        _phase = _Phase.paused;
-        _levels.value = _quiet;
-        notifyListeners();
-      case _Phase.listening || _Phase.starting:
-        _finish();
-      case _Phase.paused when _endsOwed == 0 && _resumeOwed:
-        _resumeOwed = false;
-        resume();
-      case _:
-        notifyListeners();
-    }
-  }
-
   void _finish() {
     final failure = _failure;
-    final words = _settled.isNotEmpty ? settled : _partial.trim();
+    final words = heard;
     final session = _session;
     _reset();
     if (words.isNotEmpty && session != null && !session.retired) {
@@ -442,6 +391,8 @@ class ShellDictation extends ChangeNotifier {
   void _reset({bool notify = true}) {
     _clear?.cancel();
     _hold?.cancel();
+    unawaited(_hears?.cancel());
+    _hears = null;
     _run++;
     _levels.value = _quiet;
     _phase = _Phase.idle;
@@ -455,9 +406,6 @@ class ShellDictation extends ChangeNotifier {
     _failure = null;
     _heard = Future.value();
     _hearing = 0;
-    _endsOwed = 0;
-    _owed?.cancel();
-    _resumeOwed = false;
     if (notify) notifyListeners();
   }
 
@@ -465,9 +413,9 @@ class ShellDictation extends ChangeNotifier {
   void dispose() {
     _clear?.cancel();
     _hold?.cancel();
-    _owed?.cancel();
     unawaited(_events.cancel());
-    if (hearing) unawaited(_drop());
+    unawaited(_hears?.cancel());
+    if (hearing) _drop();
     _levels.dispose();
     super.dispose();
   }
@@ -693,9 +641,11 @@ const _voiceGlide = Duration(milliseconds: 220);
 const _previewLines = 4;
 
 class VoiceFloat extends StatefulWidget {
-  const VoiceFloat({super.key, required this.dictation});
+  const VoiceFloat({super.key, required this.dictation, this.preview = true});
 
   final ShellDictation dictation;
+
+  final bool preview;
 
   @override
   State<VoiceFloat> createState() => _VoiceFloatState();
@@ -804,6 +754,7 @@ class _VoiceFloatState extends State<VoiceFloat> {
             child: _VoicePanel(
               key: _panel,
               dictation: _dictation,
+              preview: widget.preview,
               onDragStart: (_) => _onDragStart(area, width),
               onDragUpdate: (details) => _onDragUpdate(details, area),
               onDragEnd: (_) => _onDragEnd(area, width),
@@ -819,12 +770,14 @@ class _VoicePanel extends StatelessWidget {
   const _VoicePanel({
     super.key,
     required this.dictation,
+    required this.preview,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
   });
 
   final ShellDictation dictation;
+  final bool preview;
   final GestureDragStartCallback onDragStart;
   final GestureDragUpdateCallback onDragUpdate;
   final GestureDragEndCallback onDragEnd;
@@ -929,7 +882,7 @@ class _VoicePanel extends StatelessWidget {
                 style: tokens.label,
               ),
             ),
-          if (settled.isNotEmpty || partial.isNotEmpty)
+          if (preview && (settled.isNotEmpty || partial.isNotEmpty))
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight:
@@ -1013,12 +966,15 @@ class VoiceComposer extends StatefulWidget {
   const VoiceComposer({
     super.key,
     required this.draft,
+    this.live,
     required this.onEdit,
     required this.onCancel,
     required this.onSend,
   });
 
   final VoiceDraft draft;
+
+  final String? live;
   final ValueChanged<String> onEdit;
   final VoidCallback onCancel;
   final VoidCallback onSend;
@@ -1028,12 +984,14 @@ class VoiceComposer extends StatefulWidget {
 }
 
 class _VoiceComposerState extends State<VoiceComposer> {
-  late final _text = TextEditingController(text: widget.draft.text);
+  late final _text = TextEditingController(text: _shown);
+
+  String get _shown => appendWords(widget.draft.text, widget.live ?? '');
 
   @override
   void didUpdateWidget(VoiceComposer old) {
     super.didUpdateWidget(old);
-    final text = widget.draft.text;
+    final text = _shown;
     if (text == _text.text) return;
     _text.value = TextEditingValue(
       text: text,
@@ -1097,6 +1055,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
             child: UpgradeField(
               key: const ValueKey('shell-voice-draft'),
               controller: _text,
+              enabled: widget.live == null,
               style: context.tokens.value.copyWith(
                 color: context.tokens.textPrimary,
               ),

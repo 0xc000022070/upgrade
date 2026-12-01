@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upgrade/platform/herdr/agent_kind.dart';
 import 'package:upgrade/platform/herdr/agent_state.dart';
-import 'package:upgrade/application/whisper.dart';
+import 'package:upgrade/application/voice_pack.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/design/components/dot_spinner.dart';
 import 'package:upgrade/design/icons/upgrade_icon.dart';
@@ -15,7 +15,7 @@ import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:upgrade/features/shell/input/shell_voice.dart';
 import 'package:upgrade/platform/herdr/herdr_client.dart';
 import 'package:upgrade/platform/voice/speech.dart';
-import 'package:upgrade/platform/voice/whisper.dart';
+import 'package:upgrade/platform/voice/voice_pack.dart';
 import 'package:upgrade/platform/channels.dart';
 
 import '../../../support/themed_app.dart';
@@ -48,30 +48,35 @@ AgentSnapshot _agent(String agent, String pane) => AgentSnapshot(
   stateChangeSeq: 1,
 );
 
-class _Whisper implements Transcriber {
-  _Whisper(this.answer);
-
-  final Future<String> Function() answer;
+class _Voice implements Transcriber {
+  final said = StreamController<Heard>.broadcast(sync: true);
+  Future<void> Function() onFlush = () async {};
   var warmed = 0;
-  final heard = <int>[];
+  var fed = 0;
+  var flushed = 0;
+  var dropped = 0;
+
+  @override
+  Stream<Heard> get heard => said.stream;
 
   @override
   void warm() => warmed++;
 
   @override
-  Future<String> transcribe(Float32List samples) {
-    heard.add(samples.length);
-    return answer();
+  void feed(Uint8List pcm) => fed += pcm.length;
+
+  @override
+  Future<void> flush() {
+    flushed++;
+    return onFlush();
   }
+
+  @override
+  void drop() => dropped++;
 }
 
-Uint8List _pcm(int amplitude, {int samples = 1600}) {
-  final data = ByteData(samples * 2);
-  for (var i = 0; i < samples; i++) {
-    data.setInt16(i * 2, i.isEven ? amplitude : -amplitude, Endian.little);
-  }
-  return data.buffer.asUint8List();
-}
+Uint8List _pcm(int value) =>
+    (Int16List(1600)..fillRange(0, 1600, value)).buffer.asUint8List();
 
 void main() {
   group('the agent behind a tab', () {
@@ -120,33 +125,21 @@ void main() {
   test('words join a draft with one space', () {
     expect(appendWords('', 'fix it'), 'fix it');
     expect(appendWords('fix it  ', 'and test'), 'fix it and test');
+    expect(appendWords('fix it', ''), 'fix it');
   });
 
-  test('a recognizer event is parsed or dropped', () {
-    expect(
-      SpeechEvent.parse({'type': 'partial', 'text': 'hel'}),
-      isA<SpeechPartial>().having((e) => e.text, 'text', 'hel'),
-    );
-    expect(
-      SpeechEvent.parse({'type': 'final', 'text': 'hello'}),
-      isA<SpeechSettled>().having((e) => e.text, 'text', 'hello'),
-    );
-    expect(
-      SpeechEvent.parse({'type': 'failed', 'text': 'denied'}),
-      isA<SpeechFailed>().having((e) => e.denied, 'denied', isTrue),
-    );
-    expect(
-      SpeechEvent.parse({'type': 'failed', 'text': '7'}),
-      isA<SpeechFailed>().having((e) => e.denied, 'denied', isFalse),
-    );
+  test('a recorder event is parsed or dropped', () {
     expect(
       SpeechEvent.parse({'type': 'level', 'level': 1.4}),
       isA<SpeechLevel>().having((e) => e.level, 'level', 1),
     );
-    expect(SpeechEvent.parse({'type': 'end'}), isA<SpeechEnded>());
+    expect(
+      SpeechEvent.parse({'type': 'pcm', 'data': _pcm(4000)}),
+      isA<SpeechPcm>().having((e) => e.data.length, 'bytes', 3200),
+    );
     expect(SpeechEvent.parse({'type': 'cut'}), isA<SpeechCut>());
-    expect(SpeechEvent.parse({'type': 'partial'}), isNull);
-    expect(SpeechEvent.parse('end'), isNull);
+    expect(SpeechEvent.parse({'type': 'pcm'}), isNull);
+    expect(SpeechEvent.parse('cut'), isNull);
   });
 
   group('dictation', () {
@@ -154,15 +147,16 @@ void main() {
     late List<String> calls;
     late String answer;
     late List<(ShellSession, String)> delivered;
-    late Uint8List? recorded;
-    Transcriber? whisper;
+    late bool recorded;
+    late _Voice voice;
+    Transcriber? pack;
     ShellDictation? built;
 
     // Built on first use, inside the test's fake time: the subscription keeps the zone
     // it was made in, and a timer started from an event would otherwise be a real one.
     ShellDictation dictation() => built ??= ShellDictation(
       onWords: (session, words) => delivered.add((session, words)),
-      whisper: () => whisper,
+      voice: () => pack,
       events: events.stream,
     );
 
@@ -171,13 +165,13 @@ void main() {
       calls = [];
       answer = 'listening';
       delivered = [];
-      recorded = null;
-      whisper = null;
+      recorded = true;
+      pack = voice = _Voice();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_speech, (call) async {
             calls.add(call.method);
             return switch (call.method) {
-              'start' || 'record' => answer,
+              'record' => answer,
               'finish' => recorded,
               _ => null,
             };
@@ -192,23 +186,27 @@ void main() {
           .setMockMethodCallHandler(_speech, null);
     });
 
-    testWidgets('a held press stops on lift and delivers the settled words', (
+    testWidgets('a held press shows the words as said and lands them on lift', (
       tester,
     ) async {
       final session = _session();
       unawaited(dictation().press(session));
       await tester.pump();
+      expect(voice.warmed, 1);
       expect(dictation().hearing, isTrue);
-      events.add(const SpeechPartial('list the'));
+      events.add(SpeechPcm(_pcm(4000)));
+      expect(voice.fed, 3200);
+      voice.said.add(const HeardPartial('list the'));
       expect(dictation().partial, 'list the');
-      events.add(const SpeechSettled('list the files'));
+      expect(dictation().heard, 'list the');
+      voice.said.add(const HeardSettled('list the files'));
       expect(dictation().settled, 'list the files');
       expect(dictation().partial, isEmpty);
       await tester.pump(voiceHold);
       dictation().lift();
       await tester.pump();
-      expect(calls, ['start', 'stop']);
-      events.add(const SpeechEnded());
+      expect(calls, ['record', 'finish']);
+      expect(voice.flushed, 1);
       expect(dictation().hearing, isFalse);
       expect(delivered.single.$1, same(session));
       expect(delivered.single.$2, 'list the files');
@@ -219,30 +217,30 @@ void main() {
       await tester.pump();
       dictation().lift();
       await tester.pump(voiceHold * 2);
-      expect(calls, ['start']);
+      expect(calls, ['record']);
       expect(dictation().hearing, isTrue);
       unawaited(dictation().press(_session()));
       dictation().lift();
       await tester.pump();
-      expect(calls, ['start', 'stop']);
+      expect(calls, ['record', 'finish']);
       dictation().cancel();
     });
 
-    testWidgets('a hold lifted before the recognizer answers still stops', (
+    testWidgets('a hold lifted before the recorder answers still stops', (
       tester,
     ) async {
       final answered = Completer<String>();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_speech, (call) async {
             calls.add(call.method);
-            return call.method == 'start' ? answered.future : null;
+            return call.method == 'record' ? answered.future : true;
           });
       unawaited(dictation().press(_session()));
       await tester.pump(voiceHold);
       dictation().lift();
       answered.complete('listening');
       await tester.pump();
-      expect(calls, ['start', 'stop']);
+      expect(calls, ['record', 'finish']);
       dictation().cancel();
     });
 
@@ -252,7 +250,7 @@ void main() {
       unawaited(dictation().press(_session()));
       await tester.pump(voiceHold);
       dictation().lift();
-      events.add(const SpeechEnded());
+      await tester.pump();
       expect(dictation().failure, 'NOTHING HEARD');
       expect(dictation().showing, isTrue);
       await tester.pump(const Duration(seconds: 2));
@@ -260,25 +258,26 @@ void main() {
       expect(delivered, isEmpty);
     });
 
-    testWidgets('a refused mic and a missing recognizer each say so', (
-      tester,
-    ) async {
-      answer = 'denied';
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      expect(dictation().failure, 'MIC DENIED');
-      expect(dictation().advice, 'ALLOW THE MICROPHONE IN ANDROID SETTINGS');
-      await tester.pump(const Duration(seconds: 5));
-      answer = 'unavailable';
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      expect(dictation().failure, 'NO RECOGNIZER');
-      expect(dictation().advice, 'GET WHISPER IN SYS\u00a0·\u00a0VOICE');
-      await tester.pump(const Duration(seconds: 4));
-      expect(dictation().showing, isTrue);
-      await tester.pump(const Duration(seconds: 1));
-      expect(dictation().showing, isFalse);
-    });
+    testWidgets(
+      'a refused mic and a recorder that will not start each say so',
+      (tester) async {
+        answer = 'denied';
+        unawaited(dictation().press(_session()));
+        await tester.pump();
+        expect(dictation().failure, 'MIC DENIED');
+        expect(dictation().advice, 'ALLOW THE MICROPHONE IN ANDROID SETTINGS');
+        await tester.pump(const Duration(seconds: 5));
+        answer = 'unavailable';
+        unawaited(dictation().press(_session()));
+        await tester.pump();
+        expect(dictation().failure, 'RECORDING FAILED');
+        expect(dictation().advice, 'TRY AGAIN');
+        await tester.pump(const Duration(seconds: 4));
+        expect(dictation().showing, isTrue);
+        await tester.pump(const Duration(seconds: 1));
+        expect(dictation().showing, isFalse);
+      },
+    );
 
     testWidgets('a grant starts nothing until the next press', (tester) async {
       answer = 'granted';
@@ -287,14 +286,18 @@ void main() {
       expect(dictation().showing, isFalse);
     });
 
-    testWidgets('cancel drops the words', (tester) async {
+    testWidgets('cancel drops the words and what the model still holds', (
+      tester,
+    ) async {
       unawaited(dictation().press(_session()));
       await tester.pump();
-      events.add(const SpeechSettled('never mind'));
+      voice.said.add(const HeardSettled('never mind'));
       dictation().cancel();
       await tester.pump();
-      events.add(const SpeechEnded());
-      expect(calls, ['start', 'cancel']);
+      voice.said.add(const HeardSettled('late'));
+      expect(calls, ['record', 'discard']);
+      expect(voice.dropped, 1);
+      expect(voice.flushed, 0);
       expect(dictation().showing, isFalse);
       expect(delivered, isEmpty);
     });
@@ -303,17 +306,18 @@ void main() {
       final session = _session();
       unawaited(dictation().press(session));
       await tester.pump();
-      events.add(const SpeechSettled('hello'));
+      voice.said.add(const HeardSettled('hello'));
       session.dispose();
       await tester.pump(voiceHold);
       dictation().lift();
-      events.add(const SpeechEnded());
+      await tester.pump();
       expect(delivered, isEmpty);
     });
 
     testWidgets('levels move out from the centre and rest once lifted', (
       tester,
     ) async {
+      voice.onFlush = () => Completer<void>().future;
       unawaited(dictation().press(_session()));
       await tester.pump();
       events
@@ -330,308 +334,116 @@ void main() {
       dictation().cancel();
     });
 
-    testWidgets('with Whisper the phone records and the model hears it whole', (
+    testWidgets('the audio still on its way after the lift is heard too', (
       tester,
     ) async {
-      final model = _Whisper(() async => ' [BLANK_AUDIO] list  the files ');
-      whisper = model;
-      recorded = _pcm(4000);
-      final session = _session();
-      unawaited(dictation().press(session));
-      await tester.pump();
-      expect(model.warmed, 1);
-      expect(dictation().hearing, isTrue);
-      await tester.pump(voiceHold);
-      dictation().lift();
-      await tester.pump();
-      expect(calls, ['record', 'finish']);
-      expect(model.heard, [1600]);
-      expect(dictation().hearing, isFalse);
-      expect(delivered.single.$1, same(session));
-      expect(delivered.single.$2, 'list the files');
-    });
-
-    testWidgets('a recording that stayed at room level is not transcribed', (
-      tester,
-    ) async {
-      final model = _Whisper(() async => 'Thank you.');
-      whisper = model;
-      recorded = _pcm(40);
+      final finished = Completer<bool>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_speech, (call) async {
+            calls.add(call.method);
+            return call.method == 'record' ? answer : finished.future;
+          });
       unawaited(dictation().press(_session()));
       await tester.pump(voiceHold);
       dictation().lift();
+      events.add(SpeechPcm(_pcm(4000)));
+      expect(voice.fed, 3200);
+      expect(voice.flushed, 0);
+      voice.onFlush = () async => voice.said.add(const HeardSettled('ship it'));
+      finished.complete(true);
       await tester.pump();
-      expect(model.heard, isEmpty);
-      expect(dictation().failure, 'NOTHING HEARD');
-      await tester.pump(const Duration(seconds: 2));
+      expect(delivered.single.$2, 'ship it');
     });
 
-    testWidgets('a held recording the phone cuts short is transcribed', (
+    testWidgets('a pause settles the open phrase and a resume joins on', (
       tester,
     ) async {
-      whisper = _Whisper(() async => 'two minutes of it');
-      recorded = _pcm(4000);
-      unawaited(dictation().press(_session()));
-      await tester.pump(voiceHold);
-      expect(dictation().hearing, isTrue);
-      events.add(const SpeechCut());
-      await tester.pump();
-      expect(delivered.single.$2, 'two minutes of it');
-    });
-
-    testWidgets(
-      'a tapped recording the phone cuts short pauses with a preview',
-      (tester) async {
-        whisper = _Whisper(() async => 'two minutes of it');
-        recorded = _pcm(4000);
-        unawaited(dictation().press(_session()));
-        await tester.pump();
-        dictation().lift();
-        await tester.pump(voiceHold);
-        events.add(const SpeechCut());
-        await tester.pump();
-        expect(dictation().paused, isTrue);
-        expect(dictation().settled, 'two minutes of it');
-        expect(delivered, isEmpty);
-        dictation().done();
-        await tester.pump();
-        expect(delivered.single.$2, 'two minutes of it');
-      },
-    );
-
-    testWidgets('whisper hears each stretch between pauses in order', (
-      tester,
-    ) async {
-      final answers = ['first part', 'second part'];
-      whisper = _Whisper(() async => answers.removeAt(0));
-      recorded = _pcm(4000);
       unawaited(dictation().press(_session()));
       await tester.pump();
       dictation().lift();
-      expect(dictation().latched, isTrue);
+      voice.said.add(const HeardPartial('first'));
+      voice.onFlush = () async => voice.said.add(const HeardSettled('first.'));
       dictation().pause();
       await tester.pump();
       expect(dictation().paused, isTrue);
-      expect(dictation().settled, 'first part');
+      expect(dictation().transcribing, isFalse);
+      expect(dictation().heard, 'first.');
       dictation().resume();
       await tester.pump();
       expect(dictation().listening, isTrue);
+      voice.onFlush = () async => voice.said.add(const HeardSettled('Second.'));
       dictation().done();
       await tester.pump();
       expect(calls, ['record', 'finish', 'record', 'finish']);
-      expect(delivered.single.$2, 'first part second part');
+      expect(delivered.single.$2, 'first. Second.');
     });
 
-    testWidgets('the phone recognizer pauses and resumes on its own session', (
+    testWidgets(
+      'a stretch that fails shows while paused, and a resume clears it',
+      (tester) async {
+        unawaited(dictation().press(_session()));
+        await tester.pump();
+        dictation().lift();
+        voice.said.add(const HeardSettled('keep this'));
+        voice.onFlush = () async => throw const TranscriptionFailed('load');
+        dictation().pause();
+        await tester.pump();
+        expect(dictation().paused, isTrue);
+        expect(dictation().failure, 'VOICE FAILED');
+        voice.onFlush = () async {};
+        dictation().resume();
+        await tester.pump();
+        expect(dictation().failure, isNull);
+        dictation().done();
+        await tester.pump();
+        expect(delivered.single.$2, 'keep this');
+      },
+    );
+
+    testWidgets('a model that dies ends a held take with what it had heard', (
       tester,
     ) async {
       unawaited(dictation().press(_session()));
+      await tester.pump(voiceHold);
+      voice.said
+        ..add(const HeardSettled('so far'))
+        ..add(const HeardFailed());
       await tester.pump();
-      dictation().lift();
-      events.add(const SpeechPartial('hello'));
-      dictation().pause();
-      await tester.pump();
-      dictation().resume();
-      await tester.pump();
-      expect(calls, ['start', 'stop']);
-      events.add(const SpeechEnded());
-      await tester.pump();
-      expect(calls, ['start', 'stop', 'start']);
-      expect(dictation().settled, 'hello');
-      events.add(const SpeechSettled('world'));
-      dictation().done();
-      await tester.pump();
-      events.add(const SpeechEnded());
-      expect(delivered.single.$2, 'hello world');
-    });
-
-    testWidgets('a tapped dictation the recognizer gives up on pauses', (
-      tester,
-    ) async {
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      dictation().lift();
-      events.add(const SpeechSettled('so far'));
-      events.add(const SpeechEnded());
-      expect(dictation().paused, isTrue);
-      expect(delivered, isEmpty);
-      unawaited(dictation().press(_session()));
-      dictation().lift();
       expect(delivered.single.$2, 'so far');
-    });
-
-    testWidgets('a stretch whisper fails on shows while paused, not after', (
-      tester,
-    ) async {
-      final answers = <Future<String> Function()>[
-        () async => throw const TranscriptionFailed('decode'),
-        () async => 'second part',
-      ];
-      whisper = _Whisper(() => answers.removeAt(0)());
-      recorded = _pcm(4000);
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      dictation().lift();
-      dictation().pause();
-      await tester.pump();
-      expect(dictation().paused, isTrue);
-      expect(dictation().failure, 'WHISPER FAILED');
-      dictation().resume();
-      await tester.pump();
-      expect(dictation().failure, isNull);
-      dictation().done();
-      await tester.pump();
-      expect(delivered.single.$2, 'second part');
-      expect(dictation().showing, isFalse);
-    });
-
-    testWidgets('a failed last stretch still lands what came before', (
-      tester,
-    ) async {
-      final answers = <Future<String> Function()>[
-        () async => 'first part',
-        () async => throw const TranscriptionFailed('decode'),
-      ];
-      whisper = _Whisper(() => answers.removeAt(0)());
-      recorded = _pcm(4000);
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      dictation().lift();
-      dictation().pause();
-      await tester.pump();
-      dictation().resume();
-      await tester.pump();
-      dictation().done();
-      await tester.pump();
-      expect(delivered.single.$2, 'first part');
-      expect(dictation().failure, 'WHISPER FAILED');
+      expect(dictation().failure, 'VOICE FAILED');
+      expect(dictation().advice, 'TRY AGAIN');
       await tester.pump(const Duration(seconds: 5));
     });
 
-    testWidgets('a resume the phone refuses lands the words already heard', (
+    testWidgets('a recording the phone lost says RECORDING FAILED', (
       tester,
     ) async {
-      whisper = _Whisper(() async => 'first part');
-      recorded = _pcm(4000);
+      recorded = false;
       unawaited(dictation().press(_session()));
-      await tester.pump();
+      await tester.pump(voiceHold);
       dictation().lift();
-      dictation().pause();
       await tester.pump();
-      answer = 'unavailable';
-      dictation().resume();
-      await tester.pump();
-      expect(delivered.single.$2, 'first part');
+      expect(voice.flushed, 0);
       expect(dictation().failure, 'RECORDING FAILED');
       await tester.pump(const Duration(seconds: 5));
     });
 
-    testWidgets('a failure on a tapped take offers no controls', (
+    testWidgets('the cap ends a held take and pauses a tapped one', (
       tester,
     ) async {
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      dictation().lift();
-      events.add(const SpeechFailed(denied: true));
-      events.add(const SpeechEnded());
-      expect(dictation().failure, 'MIC DENIED');
-      expect(dictation().latched, isFalse);
-      await tester.pump(const Duration(seconds: 5));
-    });
-
-    testWidgets('an end left over from a cancelled take spares the next', (
-      tester,
-    ) async {
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      dictation().lift();
-      dictation().pause();
-      dictation().cancel();
-      final answered = Completer<String>();
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(_speech, (call) async {
-            calls.add(call.method);
-            return call.method == 'start' ? answered.future : null;
-          });
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      events.add(const SpeechPartial('stale'));
-      events.add(const SpeechEnded());
-      answered.complete('listening');
-      await tester.pump();
-      dictation().lift();
-      expect(dictation().listening, isTrue);
-      expect(dictation().partial, isEmpty);
-      dictation().cancel();
-    });
-
-    testWidgets('an end that never comes stops being waited on', (
-      tester,
-    ) async {
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      dictation().lift();
-      events.add(const SpeechSettled('so far'));
-      dictation().pause();
-      await tester.pump();
-      dictation().done();
-      expect(dictation().finishing, isTrue);
-      await tester.pump(const Duration(seconds: 5));
-      expect(calls, ['start', 'stop', 'cancel']);
-      expect(delivered.single.$2, 'so far');
-    });
-
-    testWidgets('a tap while a resume starts ends the take once it answers', (
-      tester,
-    ) async {
-      whisper = _Whisper(() async => 'first part');
-      recorded = _pcm(4000);
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      dictation().lift();
-      dictation().pause();
-      await tester.pump();
-      final answered = Completer<String>();
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(_speech, (call) async {
-            calls.add(call.method);
-            return switch (call.method) {
-              'record' => answered.future,
-              'finish' => recorded,
-              _ => null,
-            };
-          });
-      dictation().resume();
-      await tester.pump();
-      unawaited(dictation().press(_session()));
-      dictation().lift();
-      answered.complete('listening');
-      await tester.pump();
-      expect(delivered.single.$2, 'first part first part');
-    });
-
-    testWidgets('a model that fails says WHISPER FAILED', (tester) async {
-      whisper = _Whisper(() async => throw const TranscriptionFailed('load'));
-      recorded = _pcm(4000);
       unawaited(dictation().press(_session()));
       await tester.pump(voiceHold);
-      dictation().lift();
+      voice.said.add(const HeardSettled('held'));
+      events.add(const SpeechCut());
       await tester.pump();
-      expect(dictation().failure, 'WHISPER FAILED');
-      expect(delivered, isEmpty);
-      await tester.pump(const Duration(seconds: 5));
-    });
-
-    testWidgets('cancel throws the recording away', (tester) async {
-      final model = _Whisper(() async => 'never mind');
-      whisper = model;
+      expect(delivered.single.$2, 'held');
       unawaited(dictation().press(_session()));
       await tester.pump();
-      dictation().cancel();
+      dictation().lift();
+      events.add(const SpeechCut());
       await tester.pump();
-      expect(calls, ['record', 'discard']);
-      expect(model.heard, isEmpty);
-      expect(dictation().showing, isFalse);
+      expect(dictation().paused, isTrue);
+      dictation().cancel();
     });
 
     Future<void> pumpCell(WidgetTester tester, {ShellSession? session}) =>
@@ -682,7 +494,7 @@ void main() {
       await tester.pump(voiceHold);
       await finger.up();
       await tester.pump();
-      expect(calls, ['start', 'cancel']);
+      expect(calls, ['record', 'discard']);
       expect(find.byKey(target), findsNothing);
       expect(dictation().showing, isFalse);
       expect(delivered, isEmpty);
@@ -700,7 +512,7 @@ void main() {
       expect(find.byKey(target), findsOneWidget);
       await finger.up();
       await tester.pump();
-      expect(calls, ['start', 'stop']);
+      expect(calls, ['record', 'finish']);
       expect(find.byKey(target), findsNothing);
       dictation().cancel();
     });
@@ -733,55 +545,88 @@ void main() {
       expect(find.byKey(const ValueKey('shell-voice-done')), findsNothing);
       dictation().lift();
       await tester.pump();
-      events.add(const SpeechPartial('make it'));
+      voice.said.add(const HeardPartial('make it'));
       await tester.pump();
       expect(find.textContaining('make it'), findsOneWidget);
+      voice.onFlush = () async => voice.said.add(const HeardSettled('make it'));
       await tester.tap(find.byKey(const ValueKey('shell-voice-pause')));
       await tester.pump();
       expect(find.text('PAUSED'), findsOneWidget);
       expect(find.bySemanticsLabel('RESUME'), findsOneWidget);
-      events.add(const SpeechEnded());
       await tester.tap(find.byKey(const ValueKey('shell-voice-done')));
       await tester.pump();
       expect(delivered.single.$2, 'make it');
     });
 
-    testWidgets('the float names a failed recognizer and what to do about it', (
-      tester,
-    ) async {
+    testWidgets('with no pack the float says where to get it', (tester) async {
+      pack = null;
       await pumpFloat(tester);
       unawaited(dictation().press(_session()));
-      await tester.pump(voiceHold);
-      dictation().lift();
-      events.add(const SpeechFailed(denied: false));
-      events.add(const SpeechEnded());
       await tester.pump();
-      expect(find.text('PHONE RECOGNIZER FAILED'), findsOneWidget);
-      expect(find.text('GET WHISPER IN SYS\u00a0·\u00a0VOICE'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-      expect(find.byKey(const ValueKey('shell-voice-float')), findsNothing);
-    });
-
-    testWidgets('a failed recognizer follows a whisper model downloading', (
-      tester,
-    ) async {
-      dictation().model = const WhisperFetching(0.42);
-      await pumpFloat(tester);
-      unawaited(dictation().press(_session()));
-      await tester.pump(voiceHold);
-      dictation().lift();
-      events.add(const SpeechFailed(denied: false));
-      events.add(const SpeechEnded());
+      expect(calls, isEmpty);
+      expect(find.text('NO VOICE PACK'), findsOneWidget);
+      expect(
+        find.text('GET THE VOICE PACK IN SYS\u00a0·\u00a0VOICE'),
+        findsOneWidget,
+      );
+      dictation().pack = const VoicePackFetching(0.42);
       await tester.pump();
-      expect(find.text('WHISPER DOWNLOADING\u00a0·\u00a042%'), findsOneWidget);
-      dictation().model = const WhisperFetching(0.75);
-      await tester.pump();
-      expect(find.text('WHISPER DOWNLOADING\u00a0·\u00a075%'), findsOneWidget);
-      dictation().model = const WhisperReady();
+      expect(
+        find.text('VOICE PACK DOWNLOADING\u00a0·\u00a042%'),
+        findsOneWidget,
+      );
+      dictation().pack = const VoicePackReady();
       await tester.pump();
       expect(find.text('TRY AGAIN'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
       expect(find.byKey(const ValueKey('shell-voice-float')), findsNothing);
+    });
+
+    testWidgets('an agent tab reads the words in its composer, not the float', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: testTheme,
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: dictation(),
+              builder: (context, _) => Column(
+                children: [
+                  Expanded(
+                    child: dictation().showing
+                        ? VoiceFloat(dictation: dictation(), preview: false)
+                        : const SizedBox.shrink(),
+                  ),
+                  VoiceComposer(
+                    draft: (agent: const ClaudeKind(), text: 'fix'),
+                    live: dictation().hearing ? dictation().heard : null,
+                    onEdit: (_) {},
+                    onCancel: () {},
+                    onSend: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      TextField field() => tester.widget(find.byType(TextField));
+      expect(field().controller!.text, 'fix');
+      expect(field().enabled, isTrue);
+      unawaited(dictation().press(_session()));
+      await tester.pump();
+      voice.said
+        ..add(const HeardSettled('the parser.'))
+        ..add(const HeardPartial('And'));
+      await tester.pump();
+      expect(field().controller!.text, 'fix the parser. And');
+      expect(field().enabled, isFalse);
+      expect(find.byKey(const ValueKey('shell-voice-heard')), findsNothing);
+      dictation().cancel();
+      await tester.pump();
+      expect(field().controller!.text, 'fix');
+      expect(field().enabled, isTrue);
     });
 
     testWidgets('the float dropped on the close target throws the take away', (
@@ -802,7 +647,7 @@ void main() {
       await tester.pump();
       await finger.up();
       await tester.pump();
-      expect(calls, ['start', 'cancel']);
+      expect(calls, ['record', 'discard']);
       expect(dictation().showing, isFalse);
       expect(delivered, isEmpty);
     });
@@ -880,6 +725,8 @@ void main() {
     testWidgets('the cell meters while it hears and spins while it finishes', (
       tester,
     ) async {
+      final heard = Completer<void>();
+      voice.onFlush = () => heard.future;
       await pumpCell(tester);
       expect(find.byType(UpgradeIcon), findsOneWidget);
       unawaited(dictation().press(_session()));
@@ -895,8 +742,8 @@ void main() {
       expect(find.byType(DotSpinner), findsNothing);
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.byType(DotSpinner), findsOneWidget);
-      events.add(const SpeechSettled('done'));
-      events.add(const SpeechEnded());
+      voice.said.add(const HeardSettled('done'));
+      heard.complete();
       await tester.pump();
       expect(find.byType(DotSpinner), findsNothing);
       expect(find.byType(UpgradeIcon), findsOneWidget);
