@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -159,7 +160,8 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
     _clips = ref.read(clipStoreProvider);
     _clips.addListener(_rebuild);
     _dictation = ShellDictation(
-      onWords: _onWords,
+      onType: (session, keys) => _store.send(session, utf8.encode(keys)),
+      onLanded: _onLanded,
       voice: ref.read(voiceProvider),
     )..addListener(_rebuild);
     ref.listenManual(
@@ -258,32 +260,9 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
     if (mounted) setState(() {});
   }
 
-  void _onWords(ShellSession session, String words) {
+  void _onLanded(ShellSession session) {
     _voiceLanding.fire();
-    final draft = session.voiceDraft;
-    final agent = draft?.agent ?? shellAgent(session, _agentsOn(session.host));
-    if (agent == null) {
-      session.terminal.paste(words);
-      if (session.state is ShellLive) _suggestVoiceSend(session);
-      return;
-    }
-    if (!mounted) return;
-    setState(() {
-      session.voiceDraft = (
-        agent: agent,
-        text: appendWords(draft?.text ?? '', words),
-      );
-    });
-    _suggestVoiceSend(session);
-  }
-
-  VoiceDraft? _liveDraft(ShellSession? active) {
-    if (active == null || !_dictation.hearing || _dictation.session != active) {
-      return null;
-    }
-    final draft = active.voiceDraft;
-    final agent = draft?.agent ?? shellAgent(active, _agentsOn(active.host));
-    return agent == null ? null : (agent: agent, text: draft?.text ?? '');
+    if (session.state is ShellLive) _suggestVoiceSend(session);
   }
 
   void _suggestVoiceSend(ShellSession session) {
@@ -293,14 +272,12 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
     _voiceSendSuggestionTimer?.cancel();
     _voiceSendSuggestion = session;
     session.voiceSendSuggested = true;
-    if (session.voiceDraft == null) {
-      _voiceSendSuggestionTimer = Timer(const Duration(seconds: 30), () {
-        if (!mounted || _voiceSendSuggestion != session) return;
-        session.voiceSendSuggested = false;
-        _voiceSendSuggestionTimer = null;
-        setState(() => _voiceSendSuggestion = null);
-      });
-    }
+    _voiceSendSuggestionTimer = Timer(const Duration(seconds: 30), () {
+      if (!mounted || _voiceSendSuggestion != session) return;
+      session.voiceSendSuggested = false;
+      _voiceSendSuggestionTimer = null;
+      setState(() => _voiceSendSuggestion = null);
+    });
     if (mounted) setState(() {});
   }
 
@@ -326,10 +303,6 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
 
   Future<void> _onSendSuggestion(ShellSession session) async {
     if (_dictation.hearing || session.state is! ShellLive) return;
-    if (session.voiceDraft != null) {
-      _onDraftSend(session);
-      return;
-    }
     final typed = _typedAgent(session);
     if (typed != null) {
       if (!_checkingTypedSend.add(session)) return;
@@ -365,14 +338,6 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
     }
   }
 
-  Iterable<AgentSnapshot> _agentsOn(Host host) sync* {
-    final state = ref.read(agentsFeedProvider).value;
-    if (state == null) return;
-    for (final outcome in state.outcomes) {
-      if (outcome.host.id == host.id) yield* outcome.agents;
-    }
-  }
-
   Iterable<AgentSnapshot> _freshAgentsOn(Host host) sync* {
     if (!ref.exists(agentsFeedProvider)) return;
     final state = ref.read(agentsFeedProvider).value;
@@ -387,27 +352,6 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
         yield* outcome.agents;
       }
     }
-  }
-
-  void _onDraftEdit(ShellSession session, String text) {
-    final draft = session.voiceDraft;
-    if (draft == null) return;
-    final wasEmpty = draft.text.trim().isEmpty;
-    session.voiceDraft = (agent: draft.agent, text: text);
-    if (wasEmpty != text.trim().isEmpty) setState(() {});
-  }
-
-  void _onDraftCancel(ShellSession session) {
-    _clearVoiceSendSuggestion(session);
-    setState(() => session.voiceDraft = null);
-  }
-
-  void _onDraftSend(ShellSession session) {
-    final text = session.voiceDraft?.text.trim() ?? '';
-    if (text.isEmpty) return;
-    _clearVoiceSendSuggestion(session);
-    setState(() => session.voiceDraft = null);
-    unawaited(sendDraft(session, text, (bytes) => _store.send(session, bytes)));
   }
 
   void _onView() {
@@ -956,7 +900,6 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                 : null;
             final diffTargets = _diffTargets();
             _askRepository(active);
-            final liveDraft = _liveDraft(active);
             return Column(
               children: [
                 SheetGrip(
@@ -1059,12 +1002,9 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                         right: Spacing.sm,
                         child: TransferBadge(),
                       ),
-                      if (_dictation.showing)
+                      if (_dictation.failed)
                         Positioned.fill(
-                          child: VoiceFloat(
-                            dictation: _dictation,
-                            preview: liveDraft == null,
-                          ),
+                          child: VoiceNotice(dictation: _dictation),
                         ),
                     ],
                   ),
@@ -1073,15 +1013,6 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                   ShellSearchRow(
                     session: active,
                     onClose: () => setState(() => _searching = false),
-                  ),
-                if (liveDraft ?? active?.voiceDraft case final draft?)
-                  VoiceComposer(
-                    key: ValueKey('shell-voice-composer-${active!.mark}'),
-                    draft: draft,
-                    live: liveDraft == null ? null : _dictation.heard,
-                    onEdit: (text) => _onDraftEdit(active, text),
-                    onCancel: () => _onDraftCancel(active),
-                    onSend: () => _onDraftSend(active),
                   ),
                 if (active != null)
                   // The lamp answers the same question the tap does, so it is rebuilt
@@ -1119,9 +1050,7 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                           !_dictation.hearing &&
                               active.state is ShellLive &&
                               !_checkingTypedSend.contains(active) &&
-                              ((active.voiceDraft?.text.trim().isNotEmpty ??
-                                      false) ||
-                                  (_voiceSendSuggestion == active &&
+                              ((_voiceSendSuggestion == active &&
                                       active.voiceSendSuggested) ||
                                   _typedAgent(active) != null)
                           ? () => unawaited(_onSendSuggestion(active))

@@ -8,7 +8,6 @@ import 'package:upgrade/design/components/sheet_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:upgrade/platform/herdr/agent_input.dart';
 import 'package:upgrade/application/agents/agents.dart';
-import 'package:upgrade/platform/herdr/agent_kind.dart';
 import 'package:upgrade/features/shell/host_shell_screen.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
@@ -43,31 +42,6 @@ void main() {
     expect(find.byKey(const ValueKey('shell-text-size')), findsNothing);
     expect(find.text('Aa'), findsNothing);
     expect(find.byKey(const ValueKey('shell-pinch')), findsOneWidget);
-    await unmount(tester);
-  });
-
-  testWidgets('a voice draft sends from the shell bar without the keyboard', (
-    tester,
-  ) async {
-    final transport = FakeShellTransport();
-    final sessions = fakeShellSessions(transport);
-    await tester.pumpWidget(app(sessions));
-    await ready(tester);
-    final session = sessions.activeFor(pine.id)!;
-
-    expect(find.byKey(const ValueKey('bar-send')), findsNothing);
-    session.voiceDraft = (agent: const CodexKind(), text: 'check this');
-    session.changed();
-    await tester.pump();
-    expect(find.byKey(const ValueKey('bar-send')), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('bar-send')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(session.voiceDraft, isNull);
-    expect(find.byKey(const ValueKey('bar-send')), findsNothing);
-    expect(transport.opened.single.writes.last, [0x0d]);
     await unmount(tester);
   });
 

@@ -5,15 +5,12 @@ import 'package:flterm/flterm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:upgrade/platform/herdr/agent_kind.dart';
-import 'package:upgrade/platform/herdr/agent_state.dart';
 import 'package:upgrade/application/voice_pack.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/design/components/dot_spinner.dart';
 import 'package:upgrade/design/icons/upgrade_icon.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:upgrade/features/shell/input/shell_voice.dart';
-import 'package:upgrade/platform/herdr/herdr_client.dart';
 import 'package:upgrade/platform/voice/speech.dart';
 import 'package:upgrade/platform/voice/voice_pack.dart';
 import 'package:upgrade/platform/channels.dart';
@@ -31,22 +28,8 @@ const _pine = Host(
 
 const _speech = MethodChannel(Channels.speech);
 
-ShellSession _session({String? command, String? title, PaneRef? pane}) =>
-    ShellSession(number: 1, terminal: TerminalController(), host: _pine)
-      ..command = command
-      ..title = title
-      ..pane = pane;
-
-AgentSnapshot _agent(String agent, String pane) => AgentSnapshot(
-  session: 'lab',
-  paneId: pane,
-  agent: agent,
-  state: const WorkingState(),
-  terminalTitleStripped: '',
-  workspaceId: 'w1',
-  cwd: '/home/alex',
-  stateChangeSeq: 1,
-);
+ShellSession _session() =>
+    ShellSession(number: 1, terminal: TerminalController(), host: _pine);
 
 class _Voice implements Transcriber {
   final said = StreamController<Heard>.broadcast(sync: true);
@@ -79,54 +62,26 @@ Uint8List _pcm(int value) =>
     (Int16List(1600)..fillRange(0, 1600, value)).buffer.asUint8List();
 
 void main() {
-  group('the agent behind a tab', () {
-    test('is the one herdr reports on its pane, before anything else', () {
-      final session = _session(
-        command: 'claude',
-        pane: (session: 'lab', pane: 'w1:p2'),
-      );
-      expect(
-        shellAgent(session, [
-          _agent('claude', 'w1:p1'),
-          _agent('codex', 'w1:p2'),
-        ]),
-        isA<CodexKind>(),
-      );
-    });
-
-    test('is read off the command as a word, not a substring', () {
-      expect(
-        shellAgent(_session(command: 'codex'), const []),
-        isA<CodexKind>(),
-      );
-      expect(
-        shellAgent(_session(command: 'cd ~/x && claude --resume'), const []),
-        isA<ClaudeKind>(),
-      );
-      expect(
-        shellAgent(_session(command: '/usr/bin/codex'), const []),
-        isA<CodexKind>(),
-      );
-      expect(shellAgent(_session(command: 'claudette'), const []), isNull);
-      expect(shellAgent(_session(command: 'vim codex.md'), const []), isNull);
-    });
-
-    test('falls back on the title the agent set', () {
-      expect(
-        shellAgent(_session(title: '✳ Refactor the parser'), const []),
-        isA<ClaudeKind>(),
-      );
-      expect(shellAgent(_session(title: 'Codex'), const []), isA<CodexKind>());
-      expect(shellAgent(_session(title: 'zsh'), const []), isNull);
-      expect(shellAgent(_session(), const []), isNull);
-    });
-  });
-
-  test('words join a draft with one space', () {
+  test('phrases join with one space', () {
     expect(appendWords('', 'fix it'), 'fix it');
     expect(appendWords('fix it  ', 'and test'), 'fix it and test');
     expect(appendWords('fix it', ''), 'fix it');
   });
+
+  test(
+    'a retype erases back to where the hearings part and types the rest',
+    () {
+      expect(retype('', 'list'), 'list');
+      expect(retype('list the', 'list their files'), 'ir files');
+      expect(
+        retype('list their files', 'list the files.'),
+        '\x7f' * 8 + ' files.',
+      );
+      expect(retype('qué tal', 'qué'), '\x7f' * 4);
+      expect(retype('día', 'dio'), '\x7f\x7fio');
+      expect(retype('same', 'same'), isEmpty);
+    },
+  );
 
   test('a recorder event is parsed or dropped', () {
     expect(
@@ -146,7 +101,8 @@ void main() {
     late StreamController<SpeechEvent> events;
     late List<String> calls;
     late String answer;
-    late List<(ShellSession, String)> delivered;
+    late List<(ShellSession, String)> typed;
+    late List<ShellSession> landed;
     late bool recorded;
     late _Voice voice;
     Transcriber? pack;
@@ -155,16 +111,28 @@ void main() {
     // Built on first use, inside the test's fake time: the subscription keeps the zone
     // it was made in, and a timer started from an event would otherwise be a real one.
     ShellDictation dictation() => built ??= ShellDictation(
-      onWords: (session, words) => delivered.add((session, words)),
+      onType: (session, keys) => typed.add((session, keys)),
+      onLanded: landed.add,
       voice: () => pack,
       events: events.stream,
     );
+
+    String prompt() {
+      final shown = <int>[];
+      for (final (_, keys) in typed) {
+        for (final rune in keys.runes) {
+          rune == 0x7f ? shown.removeLast() : shown.add(rune);
+        }
+      }
+      return String.fromCharCodes(shown);
+    }
 
     setUp(() {
       events = StreamController<SpeechEvent>.broadcast(sync: true);
       calls = [];
       answer = 'listening';
-      delivered = [];
+      typed = [];
+      landed = [];
       recorded = true;
       pack = voice = _Voice();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -186,7 +154,7 @@ void main() {
           .setMockMethodCallHandler(_speech, null);
     });
 
-    testWidgets('a held press shows the words as said and lands them on lift', (
+    testWidgets('a held press types the words as said and lands on lift', (
       tester,
     ) async {
       final session = _session();
@@ -197,19 +165,23 @@ void main() {
       events.add(SpeechPcm(_pcm(4000)));
       expect(voice.fed, 3200);
       voice.said.add(const HeardPartial('list the'));
-      expect(dictation().partial, 'list the');
-      expect(dictation().heard, 'list the');
-      voice.said.add(const HeardSettled('list the files'));
-      expect(dictation().settled, 'list the files');
-      expect(dictation().partial, isEmpty);
+      expect(prompt(), 'list the');
+      voice.said.add(const HeardPartial('list their'));
+      expect(prompt(), 'list their');
+      voice.said.add(const HeardSettled('list the files.'));
+      expect(prompt(), 'list the files.');
+      voice.said.add(const HeardPartial('Then'));
+      expect(prompt(), 'list the files. Then');
+      expect(typed.every((t) => identical(t.$1, session)), isTrue);
+      expect(landed, isEmpty);
       await tester.pump(voiceHold);
       dictation().lift();
       await tester.pump();
       expect(calls, ['record', 'finish']);
       expect(voice.flushed, 1);
       expect(dictation().hearing, isFalse);
-      expect(delivered.single.$1, same(session));
-      expect(delivered.single.$2, 'list the files');
+      expect(landed.single, same(session));
+      expect(prompt(), 'list the files. Then');
     });
 
     testWidgets('a short tap latches until the next tap', (tester) async {
@@ -252,10 +224,11 @@ void main() {
       dictation().lift();
       await tester.pump();
       expect(dictation().failure, 'NOTHING HEARD');
-      expect(dictation().showing, isTrue);
+      expect(dictation().failed, isTrue);
       await tester.pump(const Duration(seconds: 2));
-      expect(dictation().showing, isFalse);
-      expect(delivered, isEmpty);
+      expect(dictation().failed, isFalse);
+      expect(typed, isEmpty);
+      expect(landed, isEmpty);
     });
 
     testWidgets(
@@ -273,9 +246,9 @@ void main() {
         expect(dictation().failure, 'RECORDING FAILED');
         expect(dictation().advice, 'TRY AGAIN');
         await tester.pump(const Duration(seconds: 4));
-        expect(dictation().showing, isTrue);
+        expect(dictation().failed, isTrue);
         await tester.pump(const Duration(seconds: 1));
-        expect(dictation().showing, isFalse);
+        expect(dictation().failed, isFalse);
       },
     );
 
@@ -283,23 +256,26 @@ void main() {
       answer = 'granted';
       unawaited(dictation().press(_session()));
       await tester.pump();
-      expect(dictation().showing, isFalse);
+      expect(dictation().failed, isFalse);
+      expect(dictation().hearing, isFalse);
     });
 
-    testWidgets('cancel drops the words and what the model still holds', (
+    testWidgets('cancel erases what it typed and drops what the model holds', (
       tester,
     ) async {
       unawaited(dictation().press(_session()));
       await tester.pump();
-      voice.said.add(const HeardSettled('never mind'));
+      voice.said.add(const HeardSettled('ñandú'));
       dictation().cancel();
       await tester.pump();
       voice.said.add(const HeardSettled('late'));
       expect(calls, ['record', 'discard']);
       expect(voice.dropped, 1);
       expect(voice.flushed, 0);
-      expect(dictation().showing, isFalse);
-      expect(delivered, isEmpty);
+      expect(typed.last.$2, '\x7f' * 5);
+      expect(prompt(), isEmpty);
+      expect(dictation().failed, isFalse);
+      expect(landed, isEmpty);
     });
 
     testWidgets('a retired tab is not written to', (tester) async {
@@ -308,10 +284,13 @@ void main() {
       await tester.pump();
       voice.said.add(const HeardSettled('hello'));
       session.dispose();
+      voice.said.add(const HeardSettled('again'));
       await tester.pump(voiceHold);
       dictation().lift();
       await tester.pump();
-      expect(delivered, isEmpty);
+      dictation().cancel();
+      expect(prompt(), 'hello');
+      expect(landed, isEmpty);
     });
 
     testWidgets('levels move out from the centre and rest once lifted', (
@@ -352,53 +331,9 @@ void main() {
       voice.onFlush = () async => voice.said.add(const HeardSettled('ship it'));
       finished.complete(true);
       await tester.pump();
-      expect(delivered.single.$2, 'ship it');
+      expect(prompt(), 'ship it');
+      expect(landed, hasLength(1));
     });
-
-    testWidgets('a pause settles the open phrase and a resume joins on', (
-      tester,
-    ) async {
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      dictation().lift();
-      voice.said.add(const HeardPartial('first'));
-      voice.onFlush = () async => voice.said.add(const HeardSettled('first.'));
-      dictation().pause();
-      await tester.pump();
-      expect(dictation().paused, isTrue);
-      expect(dictation().transcribing, isFalse);
-      expect(dictation().heard, 'first.');
-      dictation().resume();
-      await tester.pump();
-      expect(dictation().listening, isTrue);
-      voice.onFlush = () async => voice.said.add(const HeardSettled('Second.'));
-      dictation().done();
-      await tester.pump();
-      expect(calls, ['record', 'finish', 'record', 'finish']);
-      expect(delivered.single.$2, 'first. Second.');
-    });
-
-    testWidgets(
-      'a stretch that fails shows while paused, and a resume clears it',
-      (tester) async {
-        unawaited(dictation().press(_session()));
-        await tester.pump();
-        dictation().lift();
-        voice.said.add(const HeardSettled('keep this'));
-        voice.onFlush = () async => throw const TranscriptionFailed('load');
-        dictation().pause();
-        await tester.pump();
-        expect(dictation().paused, isTrue);
-        expect(dictation().failure, 'VOICE FAILED');
-        voice.onFlush = () async {};
-        dictation().resume();
-        await tester.pump();
-        expect(dictation().failure, isNull);
-        dictation().done();
-        await tester.pump();
-        expect(delivered.single.$2, 'keep this');
-      },
-    );
 
     testWidgets('a model that dies ends a held take with what it had heard', (
       tester,
@@ -409,7 +344,8 @@ void main() {
         ..add(const HeardSettled('so far'))
         ..add(const HeardFailed());
       await tester.pump();
-      expect(delivered.single.$2, 'so far');
+      expect(prompt(), 'so far');
+      expect(landed, hasLength(1));
       expect(dictation().failure, 'VOICE FAILED');
       expect(dictation().advice, 'TRY AGAIN');
       await tester.pump(const Duration(seconds: 5));
@@ -428,7 +364,7 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
-    testWidgets('the cap ends a held take and pauses a tapped one', (
+    testWidgets('the cap ends a held take and a tapped one alike', (
       tester,
     ) async {
       unawaited(dictation().press(_session()));
@@ -436,14 +372,16 @@ void main() {
       voice.said.add(const HeardSettled('held'));
       events.add(const SpeechCut());
       await tester.pump();
-      expect(delivered.single.$2, 'held');
+      expect(landed, hasLength(1));
       unawaited(dictation().press(_session()));
       await tester.pump();
       dictation().lift();
+      voice.said.add(const HeardSettled('tapped'));
       events.add(const SpeechCut());
       await tester.pump();
-      expect(dictation().paused, isTrue);
-      dictation().cancel();
+      expect(dictation().hearing, isFalse);
+      expect(landed, hasLength(2));
+      expect(prompt(), 'heldtapped');
     });
 
     Future<void> pumpCell(WidgetTester tester, {ShellSession? session}) =>
@@ -479,13 +417,15 @@ void main() {
 
     const target = ValueKey('shell-voice-target');
 
-    testWidgets('a hold dragged onto the target throws the take away', (
+    testWidgets('a hold dragged onto the target erases the take', (
       tester,
     ) async {
       await pumpCell(tester, session: _session());
       final cell = tester.getCenter(find.byType(VoiceCell));
       final finger = await tester.startGesture(cell);
       await tester.pump();
+      voice.said.add(const HeardPartial('oops'));
+      expect(prompt(), 'oops');
       expect(find.byKey(target), findsNothing);
       await finger.moveBy(const Offset(0, -voiceDragSlop));
       await tester.pump();
@@ -496,8 +436,32 @@ void main() {
       await tester.pump();
       expect(calls, ['record', 'discard']);
       expect(find.byKey(target), findsNothing);
-      expect(dictation().showing, isFalse);
-      expect(delivered, isEmpty);
+      expect(dictation().failed, isFalse);
+      expect(prompt(), isEmpty);
+      expect(landed, isEmpty);
+    });
+
+    testWidgets('a tapped take is erased by a press dragged onto the target', (
+      tester,
+    ) async {
+      final session = _session();
+      await pumpCell(tester, session: session);
+      final cell = tester.getCenter(find.byType(VoiceCell));
+      await tester.tapAt(cell);
+      await tester.pump(voiceHold * 2);
+      expect(dictation().latched, isTrue);
+      voice.said.add(const HeardSettled('scrap this'));
+      final finger = await tester.startGesture(cell);
+      await tester.pump();
+      await finger.moveBy(const Offset(0, -voiceDragSlop));
+      await tester.pump();
+      await finger.moveTo(tester.getCenter(find.byKey(target)));
+      await tester.pump();
+      await finger.up();
+      await tester.pump();
+      expect(calls, ['record', 'discard']);
+      expect(prompt(), isEmpty);
+      expect(landed, isEmpty);
     });
 
     testWidgets('a hold dragged off the target and lifted still delivers', (
@@ -517,50 +481,22 @@ void main() {
       dictation().cancel();
     });
 
-    Future<void> pumpFloat(WidgetTester tester) => tester.pumpWidget(
-      Theme(
-        data: testTheme,
-        child: Directionality(
-          textDirection: TextDirection.ltr,
-          child: MediaQuery(
-            data: const MediaQueryData(size: Size(400, 800)),
+    testWidgets('with no pack the notice says where to get it', (tester) async {
+      pack = null;
+      await tester.pumpWidget(
+        Theme(
+          data: testTheme,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
             child: ListenableBuilder(
               listenable: dictation(),
-              builder: (context, _) => dictation().showing
-                  ? VoiceFloat(dictation: dictation())
+              builder: (context, _) => dictation().failed
+                  ? VoiceNotice(dictation: dictation())
                   : const SizedBox.shrink(),
             ),
           ),
         ),
-      ),
-    );
-
-    testWidgets('the float carries pause and done once the take is tapped', (
-      tester,
-    ) async {
-      await pumpFloat(tester);
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      expect(find.text('LISTENING'), findsOneWidget);
-      expect(find.byKey(const ValueKey('shell-voice-done')), findsNothing);
-      dictation().lift();
-      await tester.pump();
-      voice.said.add(const HeardPartial('make it'));
-      await tester.pump();
-      expect(find.textContaining('make it'), findsOneWidget);
-      voice.onFlush = () async => voice.said.add(const HeardSettled('make it'));
-      await tester.tap(find.byKey(const ValueKey('shell-voice-pause')));
-      await tester.pump();
-      expect(find.text('PAUSED'), findsOneWidget);
-      expect(find.bySemanticsLabel('RESUME'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('shell-voice-done')));
-      await tester.pump();
-      expect(delivered.single.$2, 'make it');
-    });
-
-    testWidgets('with no pack the float says where to get it', (tester) async {
-      pack = null;
-      await pumpFloat(tester);
+      );
       unawaited(dictation().press(_session()));
       await tester.pump();
       expect(calls, isEmpty);
@@ -579,147 +515,7 @@ void main() {
       await tester.pump();
       expect(find.text('TRY AGAIN'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
-      expect(find.byKey(const ValueKey('shell-voice-float')), findsNothing);
-    });
-
-    testWidgets('an agent tab reads the words in its composer, not the float', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: testTheme,
-          home: Scaffold(
-            body: ListenableBuilder(
-              listenable: dictation(),
-              builder: (context, _) => Column(
-                children: [
-                  Expanded(
-                    child: dictation().showing
-                        ? VoiceFloat(dictation: dictation(), preview: false)
-                        : const SizedBox.shrink(),
-                  ),
-                  VoiceComposer(
-                    draft: (agent: const ClaudeKind(), text: 'fix'),
-                    live: dictation().hearing ? dictation().heard : null,
-                    onEdit: (_) {},
-                    onCancel: () {},
-                    onSend: () {},
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-      TextField field() => tester.widget(find.byType(TextField));
-      expect(field().controller!.text, 'fix');
-      expect(field().enabled, isTrue);
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      voice.said
-        ..add(const HeardSettled('the parser.'))
-        ..add(const HeardPartial('And'));
-      await tester.pump();
-      expect(field().controller!.text, 'fix the parser. And');
-      expect(field().enabled, isFalse);
-      expect(find.byKey(const ValueKey('shell-voice-heard')), findsNothing);
-      dictation().cancel();
-      await tester.pump();
-      expect(field().controller!.text, 'fix');
-      expect(field().enabled, isTrue);
-    });
-
-    testWidgets('the float dropped on the close target throws the take away', (
-      tester,
-    ) async {
-      await pumpFloat(tester);
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      dictation().lift();
-      await tester.pump();
-      final handle = find.byKey(const ValueKey('shell-voice-float-handle'));
-      final finger = await tester.startGesture(tester.getCenter(handle));
-      await finger.moveBy(const Offset(-40, 0));
-      await tester.pump();
-      final target = find.byKey(const ValueKey('shell-voice-float-target'));
-      expect(target, findsOneWidget);
-      await finger.moveTo(tester.getCenter(target));
-      await tester.pump();
-      await finger.up();
-      await tester.pump();
-      expect(calls, ['record', 'discard']);
-      expect(dictation().showing, isFalse);
-      expect(delivered, isEmpty);
-    });
-
-    const floatHandle = ValueKey('shell-voice-float-handle');
-    const floatTarget = ValueKey('shell-voice-float-target');
-
-    testWidgets('the float rests clear of the target and a nudge never drops', (
-      tester,
-    ) async {
-      await pumpFloat(tester);
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      final panel = tester.getRect(
-        find.byKey(const ValueKey('shell-voice-float')),
-      );
-      expect(800 - panel.bottom, greaterThanOrEqualTo(voiceFloatRest));
-      final finger = await tester.startGesture(
-        tester.getCenter(find.byKey(floatHandle)),
-      );
-      await finger.moveBy(const Offset(0, voiceDragSlop / 2));
-      await tester.pump();
-      expect(find.byKey(floatTarget), findsNothing);
-      await finger.up();
-      await tester.pump();
-      expect(dictation().hearing, isTrue);
-      dictation().cancel();
-    });
-
-    testWidgets('the float stays on screen when its area shrinks', (
-      tester,
-    ) async {
-      var height = 800.0;
-      late StateSetter resize;
-      await tester.pumpWidget(
-        Theme(
-          data: testTheme,
-          child: Directionality(
-            textDirection: TextDirection.ltr,
-            child: StatefulBuilder(
-              builder: (context, setState) {
-                resize = setState;
-                return Align(
-                  alignment: Alignment.topLeft,
-                  child: SizedBox(
-                    width: 400,
-                    height: height,
-                    child: ListenableBuilder(
-                      listenable: dictation(),
-                      builder: (context, _) => dictation().showing
-                          ? VoiceFloat(dictation: dictation())
-                          : const SizedBox.shrink(),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-      );
-      unawaited(dictation().press(_session()));
-      await tester.pump();
-      await tester.drag(find.byKey(floatHandle), const Offset(0, -600));
-      await tester.pumpAndSettle();
-      resize(() => height = 300);
-      await tester.pumpAndSettle();
-      final panel = tester.getRect(
-        find.byKey(const ValueKey('shell-voice-float')),
-      );
-      expect(panel.top, greaterThanOrEqualTo(0));
-      expect(panel.bottom, lessThanOrEqualTo(300));
-      dictation().cancel();
+      expect(find.byKey(const ValueKey('shell-voice-notice')), findsNothing);
     });
 
     testWidgets('the cell meters while it hears and spins while it finishes', (
@@ -744,6 +540,7 @@ void main() {
       expect(find.byType(DotSpinner), findsOneWidget);
       voice.said.add(const HeardSettled('done'));
       heard.complete();
+      await tester.pump();
       await tester.pump();
       expect(find.byType(DotSpinner), findsNothing);
       expect(find.byType(UpgradeIcon), findsOneWidget);

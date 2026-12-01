@@ -31,7 +31,7 @@ These are already in Upgrade’s contract or implementation. Recheck them in a r
 - Android launcher widgets can open the app, show agent usage, and send prompts. See [the launcher widgets](SPEC.md#the-launcher-carries-three-widgets-a-door-to-the-input-bar-a-send-and-the-plans-usage).
 - Upgrade has SSH and Mosh sessions, host and project context, agent status, approvals, transcripts, code and diff views, remote device screens, and a capability-based plugin system.
 - An agent conversation does not send a follow-up prompt. The current contract sends the user to the agent's shell or pane. See [the conversation decision](SPEC.md#a-session-reads-as-a-conversation-from-the-transcript-the-agent-already-writes).
-- Agent terminal tabs already have a composer and dictation path. Extend and prove that path instead of scheduling a second composer. See [terminal composition](SPEC.md#voice-dictates-and-an-agents-tab-gets-a-composer).
+- Dictation already types into any terminal tab, agent or shell, while it hears. Extend and prove that path instead of scheduling a composer. See [terminal dictation](SPEC.md#voice-types-what-is-said-into-the-tab).
 - A sealed bundle already exports app data and keys, excluding phone Linux. Extend its coverage and identity rules for the new plugin model. See [the bundle](SPEC.md#a-bundle-carries-the-phone-to-another-phone).
 
 The last point limits the product claim. Do not market Upgrade as full chat-based control of every agent until the contract and implementation support it.

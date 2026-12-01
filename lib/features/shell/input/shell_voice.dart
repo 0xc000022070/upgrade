@@ -1,16 +1,12 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:upgrade/platform/herdr/agent_kind.dart';
 import 'package:upgrade/application/voice_pack.dart';
-import 'package:upgrade/design/components/cell_divider.dart';
 import 'package:upgrade/design/components/close_target.dart';
 import 'package:upgrade/design/components/dot_spinner.dart';
-import 'package:upgrade/design/components/key_cell.dart';
-import 'package:upgrade/design/components/upgrade_field.dart';
 import 'package:upgrade/design/effects/glitch.dart';
 import 'package:upgrade/design/icons/upgrade_icon.dart';
 import 'package:upgrade/design/icons/upgrade_icons.dart';
@@ -20,7 +16,6 @@ import 'package:upgrade/design/tokens.dart';
 import 'package:upgrade/platform/herdr/herdr_client.dart';
 import 'package:upgrade/platform/voice/speech.dart';
 import 'package:upgrade/platform/voice/voice_pack.dart';
-import 'package:upgrade/features/home/agent_mark.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 
 const voiceHold = Duration(milliseconds: 400);
@@ -45,27 +40,6 @@ const _advice = {
   _voiceFailed: 'TRY AGAIN',
 };
 
-const _returnAfterPaste = Duration(milliseconds: 80);
-
-final _agentWord = RegExp(r'(?:^|[\s;&|/(])(claude|codex)(?=$|[\s;&|)])');
-
-AgentKind? shellAgent(ShellSession session, Iterable<AgentSnapshot> agents) {
-  final matched = paneAgent(session, agents);
-  if (matched != null) return matched;
-  final command = session.command;
-  if (command != null) {
-    final match = _agentWord.firstMatch(command);
-    if (match != null) return AgentKind.lookup(match.group(1)!);
-  }
-  final title = session.title?.toLowerCase();
-  if (title == null) return null;
-  if (title.contains('claude') || title.trimLeft().startsWith('✳')) {
-    return const ClaudeKind();
-  }
-  if (title.contains('codex')) return const CodexKind();
-  return null;
-}
-
 AgentKind? paneAgent(ShellSession session, Iterable<AgentSnapshot> agents) {
   final pane = session.pane;
   if (pane == null) return null;
@@ -83,7 +57,19 @@ String appendWords(String draft, String words) {
   return head.isEmpty ? words : '$head $words';
 }
 
-enum _Phase { idle, starting, listening, paused, finishing, failed }
+/// The keys that turn [typed] into [target] at a prompt: a Backspace for each
+/// character past where they part, then the rest of [target].
+String retype(String typed, String target) {
+  final a = typed.runes.toList();
+  final b = target.runes.toList();
+  var same = 0;
+  while (same < a.length && same < b.length && a[same] == b[same]) {
+    same++;
+  }
+  return '\x7f' * (a.length - same) + String.fromCharCodes(b.skip(same));
+}
+
+enum _Phase { idle, starting, listening, finishing, failed }
 
 typedef VoiceLevels = (double latest, double before, double oldest);
 
@@ -91,14 +77,17 @@ const _quiet = (0.0, 0.0, 0.0);
 
 class ShellDictation extends ChangeNotifier {
   ShellDictation({
-    required this.onWords,
+    required this.onType,
+    required this.onLanded,
     this.voice,
     Stream<SpeechEvent>? events,
   }) {
     _events = (events ?? Speech.events).listen(_onEvent);
   }
 
-  final void Function(ShellSession session, String words) onWords;
+  final void Function(ShellSession session, String keys) onType;
+
+  final void Function(ShellSession session) onLanded;
 
   final Transcriber? Function()? voice;
 
@@ -117,37 +106,25 @@ class ShellDictation extends ChangeNotifier {
   bool _stopOnLift = false;
   final _settled = <String>[];
   String _partial = '';
+  String _typed = '';
   String? _failure;
   Timer? _clear;
   final _levels = ValueNotifier<VoiceLevels>(_quiet);
-  Future<void> _heard = Future.value();
-  var _hearing = 0;
 
   ValueListenable<VoiceLevels> get levels => _levels;
 
-  bool get listening => _phase == _Phase.listening;
-
-  bool get paused => _phase == _Phase.paused;
-
   bool get finishing => _phase == _Phase.finishing;
 
-  bool get latched => _latched || paused;
-
-  bool get transcribing => _hearing > 0;
+  bool get latched => _latched;
 
   bool get hearing =>
       _phase == _Phase.starting ||
       _phase == _Phase.listening ||
-      _phase == _Phase.paused ||
       _phase == _Phase.finishing;
 
-  bool get showing => hearing || _phase == _Phase.failed;
+  bool get failed => _phase == _Phase.failed;
 
-  String get settled => _settled.join(' ');
-
-  String get partial => _partial;
-
-  String get heard => appendWords(settled, _partial.trim());
+  String get heard => appendWords(_settled.join(' '), _partial.trim());
 
   String? get failure => _failure;
 
@@ -155,7 +132,7 @@ class ShellDictation extends ChangeNotifier {
 
   set pack(VoicePackState pack) {
     _pack = pack;
-    if (_phase == _Phase.failed && _failure == _noPack) notifyListeners();
+    if (failed && _failure == _noPack) notifyListeners();
   }
 
   String? get advice => _failure == _noPack
@@ -170,9 +147,7 @@ class ShellDictation extends ChangeNotifier {
   ShellSession? get session => _session;
 
   Future<void> press(ShellSession session) async {
-    if (_phase == _Phase.listening ||
-        _phase == _Phase.paused ||
-        (_phase == _Phase.starting && _latched)) {
+    if (_phase == _Phase.listening || (_phase == _Phase.starting && _latched)) {
       _stopOnLift = true;
       return;
     }
@@ -188,10 +163,6 @@ class ShellDictation extends ChangeNotifier {
     _hold = Timer(voiceHold, () => _held = true);
     voice.warm();
     _hears = voice.heard.listen(_onHeard);
-    await _begin();
-  }
-
-  Future<void> _begin() async {
     final run = _run;
     notifyListeners();
     final answer = await Speech.record();
@@ -212,23 +183,12 @@ class ShellDictation extends ChangeNotifier {
             break;
         }
       case SpeechStart.granted:
-        _settled.isEmpty && _hearing == 0 ? _reset() : _wrapUp();
+        _reset();
       case SpeechStart.denied:
-        _refused(_micDenied);
+        _fail(_micDenied);
       case SpeechStart.unavailable:
-        _refused(_recordingFailed);
+        _fail(_recordingFailed);
     }
-  }
-
-  void _refused(String reason) {
-    _failure = reason;
-    _settled.isEmpty && _hearing == 0 ? _fail(reason) : _wrapUp();
-  }
-
-  void _wrapUp() {
-    _phase = _Phase.finishing;
-    notifyListeners();
-    _settle();
   }
 
   void lift() {
@@ -238,7 +198,7 @@ class ShellDictation extends ChangeNotifier {
         _liftedHeld = true;
       case _Phase.starting:
         _liftedHeld ??= _held;
-      case _Phase.listening || _Phase.paused:
+      case _Phase.listening:
         if (_stopOnLift || (_held && !_latched)) {
           done();
         } else if (!_latched) {
@@ -250,22 +210,6 @@ class ShellDictation extends ChangeNotifier {
     }
   }
 
-  void pause() {
-    if (_phase != _Phase.listening) return;
-    _phase = _Phase.paused;
-    _levels.value = _quiet;
-    notifyListeners();
-    _collect();
-  }
-
-  void resume() {
-    if (_phase != _Phase.paused) return;
-    _phase = _Phase.starting;
-    _failure = null;
-    _liftedHeld = false;
-    unawaited(_begin());
-  }
-
   void done() {
     _stopOnLift = false;
     switch (_phase) {
@@ -273,12 +217,7 @@ class ShellDictation extends ChangeNotifier {
         _phase = _Phase.finishing;
         _levels.value = _quiet;
         notifyListeners();
-        _collect();
-        _settle();
-      case _Phase.paused:
-        _phase = _Phase.finishing;
-        notifyListeners();
-        _settle();
+        unawaited(_collect());
       case _Phase.starting:
         _liftedHeld = true;
       case _Phase.idle || _Phase.finishing || _Phase.failed:
@@ -287,46 +226,33 @@ class ShellDictation extends ChangeNotifier {
   }
 
   void cancel() {
-    if (hearing) _drop();
+    final session = _session;
+    if (session != null && !session.retired && _typed.isNotEmpty) {
+      onType(session, '\x7f' * _typed.runes.length);
+    }
+    if (hearing) {
+      unawaited(Speech.discard());
+      _voice?.drop();
+    }
     _reset();
   }
 
-  void _drop() {
-    unawaited(Speech.discard());
-    _voice?.drop();
-  }
-
-  void _collect() {
+  Future<void> _collect() async {
     final voice = _voice!;
     final run = _run;
-    final recorded = Speech.finish();
-    _hearing++;
-    _heard = _heard
-        .then((_) async {
-          if (!await recorded) {
-            if (run == _run) _failure = _recordingFailed;
-            return;
-          }
-          try {
-            await voice.flush();
-          } on Object {
-            if (run == _run) _failure = _voiceFailed;
-          }
-        })
-        .whenComplete(() {
-          if (run != _run) return;
-          _hearing--;
-          notifyListeners();
-        });
-  }
-
-  void _settle() {
-    final run = _run;
-    unawaited(
-      _heard.then((_) {
-        if (run == _run && _phase == _Phase.finishing) _finish();
-      }),
-    );
+    String? failure;
+    if (!await Speech.finish()) {
+      failure = _recordingFailed;
+    } else {
+      try {
+        await voice.flush();
+      } on Object {
+        failure = _voiceFailed;
+      }
+    }
+    if (run != _run) return;
+    _failure ??= failure;
+    _finish();
   }
 
   void _onEvent(SpeechEvent event) {
@@ -340,13 +266,8 @@ class ShellDictation extends ChangeNotifier {
       case SpeechPcm(:final data):
         _voice?.feed(data);
       case SpeechCut():
-        _interrupt();
+        if (_phase == _Phase.listening) done();
     }
-  }
-
-  void _interrupt() {
-    if (_phase != _Phase.listening) return;
-    _latched ? pause() : done();
   }
 
   void _onHeard(Heard heard) {
@@ -359,22 +280,31 @@ class ShellDictation extends ChangeNotifier {
         _partial = '';
       case HeardFailed():
         _failure = _voiceFailed;
-        _interrupt();
+        done();
     }
-    notifyListeners();
+    _type();
+  }
+
+  void _type() {
+    final session = _session;
+    if (session == null || session.retired) return;
+    final target = heard;
+    final keys = retype(_typed, target);
+    _typed = target;
+    if (keys.isNotEmpty) onType(session, keys);
   }
 
   void _finish() {
     final failure = _failure;
-    final words = heard;
+    final typed = _typed;
     final session = _session;
     _reset();
-    if (words.isNotEmpty && session != null && !session.retired) {
-      onWords(session, words);
+    if (typed.isNotEmpty && session != null && !session.retired) {
+      onLanded(session);
     }
     if (failure != null) {
       _fail(failure);
-    } else if (words.isEmpty) {
+    } else if (typed.isEmpty) {
       _fail('NOTHING HEARD');
     }
   }
@@ -403,9 +333,8 @@ class ShellDictation extends ChangeNotifier {
     _stopOnLift = false;
     _settled.clear();
     _partial = '';
+    _typed = '';
     _failure = null;
-    _heard = Future.value();
-    _hearing = 0;
     if (notify) notifyListeners();
   }
 
@@ -415,7 +344,10 @@ class ShellDictation extends ChangeNotifier {
     _hold?.cancel();
     unawaited(_events.cancel());
     unawaited(_hears?.cancel());
-    if (hearing) _drop();
+    if (hearing) {
+      unawaited(Speech.discard());
+      _voice?.drop();
+    }
     _levels.dispose();
     super.dispose();
   }
@@ -631,452 +563,88 @@ class _FinishingState extends State<_Finishing> {
         );
 }
 
-const voiceFloatWidth = 280.0;
+const voiceNoticeWidth = 280.0;
 
-// The panel rests clear of the close target, so grabbing it never starts hot.
-const voiceFloatRest = Spacing.xl + closeTargetSize + Spacing.md;
-
-const _voiceGlide = Duration(milliseconds: 220);
-
-const _previewLines = 4;
-
-class VoiceFloat extends StatefulWidget {
-  const VoiceFloat({super.key, required this.dictation, this.preview = true});
+class VoiceNotice extends StatelessWidget {
+  const VoiceNotice({super.key, required this.dictation});
 
   final ShellDictation dictation;
-
-  final bool preview;
-
-  @override
-  State<VoiceFloat> createState() => _VoiceFloatState();
-}
-
-class _VoiceFloatState extends State<VoiceFloat> {
-  final _panel = GlobalKey();
-  var _right = true;
-  var _bottom = voiceFloatRest;
-  Offset? _dragAt;
-  var _travel = 0.0;
-  var _hot = false;
-  var _height = 0.0;
-
-  ShellDictation get _dictation => widget.dictation;
-
-  Offset _targetCentre(Size area) =>
-      Offset(area.width / 2, area.height - Spacing.xl - closeTargetSize / 2);
-
-  void _measure(Duration _) {
-    final height = _panel.currentContext?.size?.height;
-    if (!mounted || height == null || height == _height) return;
-    setState(() => _height = height);
-  }
-
-  double _restLeft(Size area, double width) =>
-      _right ? area.width - width - Spacing.md : Spacing.md;
-
-  double _restBottom(Size area) => _bottom.clamp(
-    voiceFloatRest,
-    math.max(voiceFloatRest, area.height - _height - Spacing.md),
-  );
-
-  void _onDragStart(Size area, double width) {
-    final float = context.findRenderObject() as RenderBox?;
-    final panel = _panel.currentContext?.findRenderObject() as RenderBox?;
-    final at = float != null && panel != null && panel.hasSize
-        ? float.globalToLocal(panel.localToGlobal(Offset.zero))
-        : Offset(
-            _restLeft(area, width),
-            area.height - _restBottom(area) - _height,
-          );
-    setState(() {
-      _dragAt = Offset(at.dx, area.height - at.dy - _height);
-      _travel = 0;
-    });
-  }
-
-  void _onDragUpdate(DragUpdateDetails details, Size area) {
-    final at = _dragAt;
-    if (at == null) return;
-    setState(() {
-      _dragAt = at + Offset(details.delta.dx, -details.delta.dy);
-      _travel += details.delta.distance;
-      _hot =
-          _travel >= voiceDragSlop &&
-          (_pointer(details) - _targetCentre(area)).distance < closeTargetSize;
-    });
-  }
-
-  Offset _pointer(DragUpdateDetails details) {
-    final box = context.findRenderObject() as RenderBox?;
-    return box?.globalToLocal(details.globalPosition) ?? Offset.infinite;
-  }
-
-  void _onDragEnd(Size area, double width) {
-    final at = _dragAt;
-    if (at == null) return;
-    final drop = _hot;
-    setState(() {
-      _right = at.dx + width / 2 > area.width / 2;
-      _bottom = at.dy;
-      _dragAt = null;
-      _hot = false;
-    });
-    if (drop) _dictation.cancel();
-  }
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      final area = box.biggest;
-      final width = math.min(voiceFloatWidth, area.width - Spacing.md * 2);
-      final at = _dragAt;
-      final target = _targetCentre(area);
-      WidgetsBinding.instance.addPostFrameCallback(_measure);
-      return Stack(
-        children: [
-          if (at != null && _travel >= voiceDragSlop)
-            Positioned(
-              left: target.dx - closeTargetSize / 2,
-              top: target.dy - closeTargetSize / 2,
-              width: closeTargetSize,
-              height: closeTargetSize,
-              child: CloseTarget(
-                key: const ValueKey('shell-voice-float-target'),
-                hot: _hot,
-              ),
-            ),
-          AnimatedPositioned(
-            duration: at != null ? Duration.zero : _voiceGlide,
-            curve: Curves.easeOutCubic,
-            left: at?.dx ?? _restLeft(area, width),
-            bottom: at?.dy ?? _restBottom(area),
-            width: width,
-            child: _VoicePanel(
-              key: _panel,
-              dictation: _dictation,
-              preview: widget.preview,
-              onDragStart: (_) => _onDragStart(area, width),
-              onDragUpdate: (details) => _onDragUpdate(details, area),
-              onDragEnd: (_) => _onDragEnd(area, width),
-            ),
-          ),
-        ],
-      );
-    },
-  );
-}
-
-class _VoicePanel extends StatelessWidget {
-  const _VoicePanel({
-    super.key,
-    required this.dictation,
-    required this.preview,
-    required this.onDragStart,
-    required this.onDragUpdate,
-    required this.onDragEnd,
-  });
-
-  final ShellDictation dictation;
-  final bool preview;
-  final GestureDragStartCallback onDragStart;
-  final GestureDragUpdateCallback onDragUpdate;
-  final GestureDragEndCallback onDragEnd;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final failure = dictation.paused || !dictation.hearing
-        ? dictation.failure
-        : null;
-    final settled = dictation.settled;
-    final partial = dictation.partial;
-    final word =
-        failure ??
-        switch (dictation) {
-          ShellDictation(finishing: true) => 'FINISHING',
-          ShellDictation(paused: true) => 'PAUSED',
-          _ => 'LISTENING',
-        };
-    final controls = dictation.latched && !dictation.finishing;
-    return DecoratedBox(
-      key: const ValueKey('shell-voice-float'),
-      decoration: BoxDecoration(
-        color: tokens.surfacePrimary,
-        border: Border.all(color: tokens.borderNormal, width: Borders.hairline),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          GestureDetector(
-            key: const ValueKey('shell-voice-float-handle'),
-            behavior: HitTestBehavior.opaque,
-            onPanStart: onDragStart,
-            onPanUpdate: onDragUpdate,
-            onPanEnd: onDragEnd,
-            child: SizedBox(
-              height: TapTargets.minHeight,
-              child: Stack(
-                alignment: Alignment.center,
+    final advice = dictation.advice;
+    return IgnorePointer(
+      child: Align(
+        alignment: Alignment.bottomRight,
+        child: Padding(
+          padding: const EdgeInsets.all(Spacing.md),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: voiceNoticeWidth),
+            child: DecoratedBox(
+              key: const ValueKey('shell-voice-notice'),
+              decoration: BoxDecoration(
+                color: tokens.surfacePrimary,
+                border: Border.all(
+                  color: tokens.borderNormal,
+                  width: Borders.hairline,
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Positioned(
-                    left: RowMetrics.padding,
-                    child:
-                        dictation.listening &&
-                            !MediaQuery.disableAnimationsOf(context)
-                        ? ValueListenableBuilder(
-                            valueListenable: dictation.levels,
-                            builder: (context, levels, _) => CustomPaint(
-                              size: const Size.square(IconSizes.toolbar),
-                              painter: _Meter(levels, tokens.accent),
-                            ),
-                          )
-                        : UpgradeIcon(
+                  SizedBox(
+                    height: TapTargets.minHeight,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Positioned(
+                          left: RowMetrics.padding,
+                          child: UpgradeIcon(
                             UpgradeIcons.voice,
                             size: IconSizes.toolbar,
-                            color: failure != null
-                                ? tokens.warning
-                                : tokens.accent,
+                            color: tokens.warning,
                           ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: RowMetrics.padding * 2 + IconSizes.toolbar,
-                    ),
-                    child: Text(
-                      word,
-                      key: ValueKey(
-                        failure != null
-                            ? 'shell-voice-failure'
-                            : 'shell-voice-state',
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: tokens.label.copyWith(
-                        color: failure != null ? tokens.warning : tokens.accent,
-                      ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal:
+                                RowMetrics.padding * 2 + IconSizes.toolbar,
+                          ),
+                          child: Text(
+                            dictation.failure ?? '',
+                            key: const ValueKey('shell-voice-failure'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: tokens.label.copyWith(color: tokens.warning),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  if (dictation.transcribing || dictation.finishing)
-                    const Positioned(
-                      right: RowMetrics.padding,
-                      child: _Finishing(key: ValueKey('shell-voice-finishing')),
+                  if (advice != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        RowMetrics.padding,
+                        0,
+                        RowMetrics.padding,
+                        Spacing.md,
+                      ),
+                      child: Text(
+                        advice,
+                        key: const ValueKey('shell-voice-advice'),
+                        textAlign: TextAlign.center,
+                        style: tokens.label,
+                      ),
                     ),
                 ],
               ),
             ),
           ),
-          if (failure != null && dictation.advice != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                RowMetrics.padding,
-                0,
-                RowMetrics.padding,
-                Spacing.md,
-              ),
-              child: Text(
-                dictation.advice!,
-                key: const ValueKey('shell-voice-advice'),
-                textAlign: TextAlign.center,
-                style: tokens.label,
-              ),
-            ),
-          if (preview && (settled.isNotEmpty || partial.isNotEmpty))
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight:
-                    (tokens.value.fontSize ?? 14) *
-                        (tokens.value.height ?? 1.4) *
-                        _previewLines +
-                    Spacing.md,
-              ),
-              child: SingleChildScrollView(
-                reverse: true,
-                padding: const EdgeInsets.fromLTRB(
-                  RowMetrics.padding,
-                  0,
-                  RowMetrics.padding,
-                  Spacing.md,
-                ),
-                child: Text.rich(
-                  key: const ValueKey('shell-voice-heard'),
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: settled,
-                        style: tokens.value.copyWith(color: tokens.textPrimary),
-                      ),
-                      if (partial.isNotEmpty)
-                        TextSpan(
-                          text: settled.isEmpty ? partial : ' $partial',
-                          style: tokens.value,
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          if (controls)
-            DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: tokens.borderSubtle)),
-              ),
-              child: SizedBox(
-                height: TapTargets.minHeight,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      child: KeyCell(
-                        key: const ValueKey('shell-voice-pause'),
-                        label: dictation.paused ? 'RESUME' : 'PAUSE',
-                        icon: dictation.paused
-                            ? UpgradeIcons.resume
-                            : UpgradeIcons.pause,
-                        inert: !dictation.paused && !dictation.listening,
-                        padding: RowMetrics.padding,
-                        onTap: dictation.paused
-                            ? dictation.resume
-                            : dictation.pause,
-                      ),
-                    ),
-                    const CellDivider(),
-                    Expanded(
-                      child: KeyCell(
-                        key: const ValueKey('shell-voice-done'),
-                        label: 'DONE',
-                        icon: UpgradeIcons.check,
-                        armed: true,
-                        padding: RowMetrics.padding,
-                        onTap: dictation.done,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
-}
-
-class VoiceComposer extends StatefulWidget {
-  const VoiceComposer({
-    super.key,
-    required this.draft,
-    this.live,
-    required this.onEdit,
-    required this.onCancel,
-    required this.onSend,
-  });
-
-  final VoiceDraft draft;
-
-  final String? live;
-  final ValueChanged<String> onEdit;
-  final VoidCallback onCancel;
-  final VoidCallback onSend;
-
-  @override
-  State<VoiceComposer> createState() => _VoiceComposerState();
-}
-
-class _VoiceComposerState extends State<VoiceComposer> {
-  late final _text = TextEditingController(text: _shown);
-
-  String get _shown => appendWords(widget.draft.text, widget.live ?? '');
-
-  @override
-  void didUpdateWidget(VoiceComposer old) {
-    super.didUpdateWidget(old);
-    final text = _shown;
-    if (text == _text.text) return;
-    _text.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final agent = widget.draft.agent.name;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: context.tokens.surfacePrimary,
-        border: Border(top: BorderSide(color: context.tokens.borderSubtle)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            height: RowMetrics.minHeight,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(width: RowMetrics.padding),
-                Center(child: AgentMark(agent, size: IconSizes.toolbar)),
-                const SizedBox(width: Spacing.sm),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      agentMarkName(agent),
-                      style: context.tokens.panelHeader,
-                    ),
-                  ),
-                ),
-                const CellDivider(),
-                KeyCell(
-                  key: const ValueKey('shell-voice-draft-cancel'),
-                  label: 'CANCEL',
-                  minWidth: RowMetrics.minHeight,
-                  padding: RowMetrics.padding,
-                  onTap: widget.onCancel,
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              RowMetrics.padding,
-              0,
-              RowMetrics.padding,
-              Spacing.sm,
-            ),
-            child: UpgradeField(
-              key: const ValueKey('shell-voice-draft'),
-              controller: _text,
-              enabled: widget.live == null,
-              style: context.tokens.value.copyWith(
-                color: context.tokens.textPrimary,
-              ),
-              maxLines: UpgradeField.bodyLines,
-              onChanged: widget.onEdit,
-              onSubmitted: (_) => widget.onSend(),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-Future<void> sendDraft(
-  ShellSession session,
-  String text,
-  void Function(Uint8List bytes) send,
-) async {
-  session.terminal.paste(text);
-  await Future<void>.delayed(_returnAfterPaste);
-  if (session.retired) return;
-  send(Uint8List.fromList(const [0x0d]));
 }

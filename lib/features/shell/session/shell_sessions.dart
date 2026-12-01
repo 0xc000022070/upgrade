@@ -188,8 +188,6 @@ bool isViewReport(Uint8List bytes) {
 const shellReattachMarker = '\r\n\x1b[2m-- reattached --\x1b[0m\r\n';
 const shellRestoreMarker = '\r\n\x1b[2m-- session restored --\x1b[0m\r\n';
 
-typedef VoiceDraft = ({AgentKind agent, String text});
-
 bool clearsVoiceSendSuggestion(Uint8List bytes) => bytes.any(
   (byte) => switch (byte) {
     0x03 || 0x04 || 0x0a || 0x0d || 0x15 => true,
@@ -345,7 +343,6 @@ class ShellSession extends ChangeNotifier {
 
   final programs = ProgramBoard();
 
-  VoiceDraft? voiceDraft;
   bool voiceSendSuggested = false;
   final agentInput = AgentInputActivity();
   bool typedSendReady = false;
