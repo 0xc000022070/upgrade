@@ -481,7 +481,6 @@ HostFailure? shellFailureFor(Object error, [HostKeyRefusal? refusal]) {
     error,
     refusal,
     remap: const {},
-    words: _words,
   );
   return failure != null && shellFailureKinds.contains(failure.kind)
       ? failure
@@ -492,18 +491,16 @@ HostFailure? shellFailureFor(Object error, [HostKeyRefusal? refusal]) {
 const shellFailureKinds = {
   HostFailureKind.unresolved,
   HostFailureKind.unreachable,
+  HostFailureKind.offline,
+  HostFailureKind.noRoute,
+  HostFailureKind.timedOut,
+  HostFailureKind.refused,
+  HostFailureKind.handshakeFailed,
   HostFailureKind.keyRejected,
   HostFailureKind.shellRefused,
   HostFailureKind.streamClosed,
   HostFailureKind.hostKeyUnverified,
   HostFailureKind.hostKeyChanged,
-};
-
-String _words(Object error) => switch (error) {
-  SSHSocketError() => _words(error.error),
-  SocketException() => socketWords(error),
-  TimeoutException() => timeoutWords(error),
-  _ => '$error',
 };
 
 abstract class _ChannelConnection<E> implements ShellConnection {
@@ -1272,14 +1269,4 @@ class SshShellConnection implements ShellConnection {
     if (!_closed) _ended ??= _supervisor.terminalEnded();
     if (!_exit.isCompleted) _exit.complete(code);
   }
-}
-
-/// Nothing of the socket's report of itself: the address and port it prints are the
-/// phone's end of a connection that never existed.
-String socketWords(SocketException error) =>
-    (error.osError?.message ?? error.message).toLowerCase();
-
-String timeoutWords(TimeoutException error) {
-  final duration = error.duration;
-  return duration == null ? 'no answer' : 'no answer in ${duration.inSeconds}s';
 }

@@ -89,7 +89,7 @@ void main() {
 
     await expectLater(
       herdr.openPinRequests(within: const Duration(milliseconds: 20)),
-      throwsA(isFailureOf(HostFailureKind.unreachable)),
+      throwsA(isFailureOf(HostFailureKind.timedOut)),
     );
 
     expect(session.signals, [SSHSignal.TERM]);

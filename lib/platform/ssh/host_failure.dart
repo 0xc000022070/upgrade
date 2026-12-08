@@ -10,6 +10,12 @@ import 'package:upgrade/platform/ssh/host_keys.dart';
 enum HostFailureKind {
   unresolved(ReasonLine.unresolved),
   unreachable(ReasonLine.unreachable),
+  offline(ReasonLine.offline),
+  noRoute(ReasonLine.noRoute),
+  timedOut(ReasonLine.timedOut),
+  refused(ReasonLine.refused),
+
+  handshakeFailed(ReasonLine.handshakeFailed),
   keyRejected(ReasonLine.keyRejected),
 
   /// sshd answered but would not open the channel, or the pty or shell request on it.
@@ -35,6 +41,11 @@ enum HostFailureKind {
   const HostFailureKind(this.line);
 
   final ReasonLine line;
+
+  bool get unanswered => switch (this) {
+    unresolved || unreachable || offline || noRoute || timedOut || refused => true,
+    _ => false,
+  };
 }
 
 class HostFailure implements Exception {
@@ -102,6 +113,28 @@ bool _isLookupFailure(SocketException error) {
       said.contains('no address associated with hostname');
 }
 
+HostFailureKind _socketKind(SocketException error) {
+  if (_isLookupFailure(error)) return HostFailureKind.unresolved;
+  return switch (error.osError?.errorCode) {
+    101 || 51 => HostFailureKind.offline,
+    113 || 65 => HostFailureKind.noRoute,
+    110 || 60 => HostFailureKind.timedOut,
+    111 || 61 => HostFailureKind.refused,
+    // Socket.connect's own timeout carries no errno.
+    _ when error.message.toLowerCase().contains('timed out') =>
+      HostFailureKind.timedOut,
+    _ => HostFailureKind.unreachable,
+  };
+}
+
+/// dartssh2 throws a bare StateError, wrapped as internal, when the server's KEXINIT
+/// shares no algorithm with ours.
+bool _noMatchingAlgorithm(SSHInternalError error) =>
+    error.error is StateError &&
+    (error.error as StateError).message.startsWith('No matching');
+
+const _kexFailed = 3;
+
 HostFailureKind? classifyHostFailure(Object error, [HostKeyRefusal? refusal]) =>
     switch (error) {
       // The verifier's answer is the reason, whatever error the closing handshake surfaced.
@@ -118,10 +151,13 @@ HostFailureKind? classifyHostFailure(Object error, [HostKeyRefusal? refusal]) =>
       SSHAuthAbortError() || SSHStateError() => HostFailureKind.streamClosed,
       SSHSocketError() =>
         classifyHostFailure(error.error) ?? HostFailureKind.unreachable,
-      SocketException() when _isLookupFailure(error) =>
-        HostFailureKind.unresolved,
-      SocketException() ||
-      TimeoutException() ||
+      SocketException() => _socketKind(error),
+      TimeoutException() => HostFailureKind.timedOut,
+      SSHHandshakeError() => HostFailureKind.handshakeFailed,
+      SSHInternalError() when _noMatchingAlgorithm(error) =>
+        HostFailureKind.handshakeFailed,
+      SSHDisconnectError(reasonCode: _kexFailed) =>
+        HostFailureKind.handshakeFailed,
       SSHError() => HostFailureKind.unreachable,
       _ => null,
     };
@@ -144,10 +180,26 @@ HostFailure? translateHostFailure(
     null => null,
     final kind => HostFailure(
       remap[kind] ?? kind,
-      detail: words?.call(error) ?? '$error',
+      detail: (words ?? failureWords)(error),
     ),
   },
 };
+
+String failureWords(Object error) => switch (error) {
+  SSHSocketError() => failureWords(error.error),
+  SocketException() => socketWords(error),
+  TimeoutException() => timeoutWords(error),
+  SSHInternalError(error: StateError(:final message)) => message.toLowerCase(),
+  _ => '$error',
+};
+
+String socketWords(SocketException error) =>
+    (error.osError?.message ?? error.message).toLowerCase();
+
+String timeoutWords(TimeoutException error) {
+  final duration = error.duration;
+  return duration == null ? 'no answer' : 'no answer in ${duration.inSeconds}s';
+}
 
 /// Everything that talks to a host without a screen of its own has one line for a host it
 /// cannot talk to, whatever sshd said about it.

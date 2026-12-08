@@ -53,7 +53,7 @@ void main() {
         privateKey: privateKey,
         verifier: HostKeyVerifier.pinnedOnly(null),
       ),
-      throwsA(isFailureOf(HostFailureKind.unreachable)),
+      throwsA(isFailureOf(HostFailureKind.timedOut)),
     );
     await Future<void>.delayed(const Duration(milliseconds: 200));
 
@@ -155,7 +155,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
 
-      expect(failure, isFailureOf(HostFailureKind.unreachable));
+      expect(failure, isFailureOf(HostFailureKind.timedOut));
       expect(client.pings, 0);
       expect(client.isClosed, isFalse);
       await tester.pump(links.screenLinger);
@@ -198,7 +198,7 @@ void main() {
 
     await expectLater(
       _open(tunnel),
-      throwsA(isFailureOf(HostFailureKind.unreachable)),
+      throwsA(isFailureOf(HostFailureKind.timedOut)),
     );
     final client = dial.clients.single;
     expect(client.forwards, isEmpty);

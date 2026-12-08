@@ -895,7 +895,7 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                 !linux.running;
             final reasonLine =
                 linuxStopped &&
-                    state?.failure?.kind == HostFailureKind.unreachable
+                    (state?.failure?.kind.unanswered ?? false)
                 ? 'linux stopped · start it from machine'
                 : null;
             final diffTargets = _diffTargets();

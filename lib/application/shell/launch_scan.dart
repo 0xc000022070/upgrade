@@ -66,10 +66,7 @@ class LaunchScanner {
       debugPrint('$appSlug.launch ${host.name}: ${error.detail ?? error}');
       return LaunchScanFailed(
         error.reason(host.name, address: host.address),
-        unanswered: {
-          HostFailureKind.unreachable,
-          HostFailureKind.unresolved,
-        }.contains(error.kind),
+        unanswered: error.kind.unanswered,
       );
     } catch (error) {
       debugPrint('$appSlug.launch ${host.name}: $error');

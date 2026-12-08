@@ -441,6 +441,7 @@ class _AgentStateRowState extends ConsumerState<_AgentStateRow> {
       },
       _retryFailed ? 'retry failed' : _stateLine(outcome),
       color: failed ? context.tokens.warning : null,
+      note: failed && !_retryFailed ? outcome.note : null,
       trailing: failed && outcome.kind.retryable
           ? PanelAffordance(
               _retrying ? 'RETRYING' : 'RETRY',

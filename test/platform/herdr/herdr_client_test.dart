@@ -629,7 +629,7 @@ void main() {
         privateKey: privateKey,
         verifier: HostKeyVerifier.pinnedOnly(null),
       ),
-      throwsA(isFailureOf(HostFailureKind.unreachable)),
+      throwsA(isFailureOf(HostFailureKind.timedOut)),
     );
     await Future<void>.delayed(const Duration(milliseconds: 200));
 

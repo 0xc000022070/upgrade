@@ -40,12 +40,15 @@ class MetaRow extends StatelessWidget {
     this.strong = false,
     this.color,
     this.trailing,
+    this.note,
   });
 
   final String label;
   final String value;
   final bool strong;
   final Color? color;
+
+  final String? note;
 
   final Widget? trailing;
 
@@ -66,7 +69,20 @@ class MetaRow extends StatelessWidget {
           ),
           const SizedBox(width: Spacing.md),
           Expanded(
-            child: Meta(value, strong: strong, color: color),
+            child: note == null
+                ? Meta(value, strong: strong, color: color)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Meta(value, strong: strong, color: color),
+                      Meta(
+                        note!,
+                        color: context.tokens.textMuted,
+                        maxLines: 3,
+                      ),
+                    ],
+                  ),
           ),
           if (trailing != null) ...[
             const SizedBox(width: Spacing.md),

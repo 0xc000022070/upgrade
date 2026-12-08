@@ -18,7 +18,7 @@ void main() {
       ),
     )!;
 
-    expect(failure.kind, HostFailureKind.unreachable);
+    expect(failure.kind, HostFailureKind.refused);
     expect(failure.detail, 'connection refused');
   });
 
@@ -34,7 +34,7 @@ void main() {
       TimeoutException('Future not completed', const Duration(seconds: 10)),
     )!;
 
-    expect(failure.kind, HostFailureKind.unreachable);
+    expect(failure.kind, HostFailureKind.timedOut);
     expect(failure.detail, 'no answer in 10s');
     expect(shellFailureFor(TimeoutException(null))!.detail, 'no answer');
   });

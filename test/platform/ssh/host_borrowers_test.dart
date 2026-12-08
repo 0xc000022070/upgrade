@@ -175,7 +175,7 @@ void main() {
         await tester.pump();
 
         final client = dial.clients.single;
-        expect(failure, isFailureOf(HostFailureKind.unreachable));
+        expect(failure, isFailureOf(HostFailureKind.timedOut));
         expect(client.pings, 0);
         session.close();
         _ended(client);
@@ -240,7 +240,7 @@ void main() {
       await tester.pump();
 
       final client = dial.clients.single;
-      expect(failure, isFailureOf(HostFailureKind.unreachable));
+      expect(failure, isFailureOf(HostFailureKind.timedOut));
       expect(client.pings, 0);
 
       gate.complete();
@@ -265,7 +265,7 @@ void main() {
       await tester.pump();
 
       final client = dial.clients.single;
-      expect(failure, isFailureOf(HostFailureKind.unreachable));
+      expect(failure, isFailureOf(HostFailureKind.timedOut));
       expect(client.pings, 0);
       _ended(client);
       await runner.close();

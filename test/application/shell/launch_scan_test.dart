@@ -77,7 +77,7 @@ void main() {
         isA<LaunchScanFailed>().having(
           (failed) => failed.reason,
           'reason',
-          ReasonLine.unreachable.on('stalled'),
+          ReasonLine.timedOut.on('stalled'),
         ),
       );
       expect(client.closed, isTrue);

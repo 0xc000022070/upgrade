@@ -405,7 +405,11 @@ void main() {
     final retried = Completer<HostOutcome>();
     Host? requested;
     final failed = AgentPanelState([
-      const HostOutcome(host: _pine, kind: AgentOutcomeKind.unreachable),
+      const HostOutcome(
+        host: _pine,
+        kind: AgentOutcomeKind.handshakeFailed,
+        detail: 'no matching key exchange algorithm',
+      ),
     ]);
 
     await tester.pumpWidget(
@@ -428,7 +432,13 @@ void main() {
 
     await details(tester, 'PINE');
     expect(find.text('HERDR STATUS'), findsOneWidget);
-    expect(find.text('pine unreachable'), findsOneWidget);
+    expect(find.text('handshake failed'), findsOneWidget);
+    expect(
+      find.text(
+        "check sshd's banner and algorithms · no matching key exchange algorithm",
+      ),
+      findsOneWidget,
+    );
     expect(find.text('RETRY'), findsOneWidget);
     expect(find.byKey(const ValueKey('shell-row-dot-h1')), findsNothing);
 

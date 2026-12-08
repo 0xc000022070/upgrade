@@ -202,7 +202,7 @@ const shellCleanExit = 0;
 /// An exit code is the user's own `exit`; a rejected key, a refused shell and both host
 /// key failures are answers, and dialling again would only get the same one.
 bool shellReconnects(HostFailureKind kind) =>
-    kind == HostFailureKind.streamClosed || kind == HostFailureKind.unreachable;
+    kind == HostFailureKind.streamClosed || kind.unanswered;
 
 /// The private OSC a host's `pinentry-gate` asks a terminal through, and tells it the
 /// request was settled elsewhere. Either way the id comes next.

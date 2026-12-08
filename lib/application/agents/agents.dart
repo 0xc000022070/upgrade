@@ -23,6 +23,11 @@ enum AgentOutcomeKind {
   snapshot(null),
   unreachable(HostFailureKind.unreachable),
   unresolved(HostFailureKind.unresolved),
+  offline(HostFailureKind.offline),
+  noRoute(HostFailureKind.noRoute),
+  timedOut(HostFailureKind.timedOut),
+  refused(HostFailureKind.refused),
+  handshakeFailed(HostFailureKind.handshakeFailed),
   keyRejected(HostFailureKind.keyRejected),
   protocolMismatch(HostFailureKind.protocolMismatch),
   noEngine(HostFailureKind.noEngine),
@@ -40,10 +45,7 @@ enum AgentOutcomeKind {
     orElse: () => unreachable,
   );
 
-  bool get unanswered => switch (this) {
-    unreachable || unresolved || busy => true,
-    _ => false,
-  };
+  bool get unanswered => this == busy || (failure?.unanswered ?? false);
 
   /// sshd counts failed authentications per source and locks the client out for an hour;
   /// a refused credential is never knocked on again.
@@ -61,6 +63,7 @@ class HostOutcome {
     this.lastGoodAt,
     this.protocol,
     this.source = AgentSource.herdr,
+    this.detail,
   });
 
   final Host host;
@@ -72,6 +75,13 @@ class HostOutcome {
   final List<AgentSnapshot> agents;
   final DateTime? lastGoodAt;
   final int? protocol;
+
+  final String? detail;
+
+  String? get note {
+    final parts = [?_line?.hint, ?detail];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 
   bool get ok => kind == AgentOutcomeKind.snapshot;
 
@@ -99,6 +109,11 @@ class HostOutcome {
     AgentOutcomeKind.snapshot => 'agent integration available',
     AgentOutcomeKind.unreachable => '$_word check could not reach host',
     AgentOutcomeKind.unresolved => '$_word host name did not resolve',
+    AgentOutcomeKind.offline => 'the phone has no network',
+    AgentOutcomeKind.noRoute => '$_word check found no route to host',
+    AgentOutcomeKind.timedOut => '$_word check timed out',
+    AgentOutcomeKind.refused => 'host refused the SSH port',
+    AgentOutcomeKind.handshakeFailed => 'SSH handshake failed',
     AgentOutcomeKind.keyRejected => 'check SSH key in MACHINES',
     AgentOutcomeKind.protocolMismatch => '$_word protocol is not supported',
     AgentOutcomeKind.noEngine => 'install upgraded on the host',
@@ -142,6 +157,7 @@ List<HostOutcome> linkAgents(List<HostOutcome> outcomes) {
         source: outcome.source,
         lastGoodAt: outcome.lastGoodAt,
         protocol: outcome.protocol,
+        detail: outcome.detail,
         agents: switch (outcome.source) {
           AgentSource.herdr => [
             for (final agent in outcome.agents)
@@ -466,13 +482,18 @@ Future<HostOutcome> _poll(
     AgentSource.herdr => fetches.herdr,
     AgentSource.engine => fetches.engine,
   };
-  HostOutcome failure(AgentOutcomeKind kind, {int? protocol}) => HostOutcome(
+  HostOutcome failure(
+    AgentOutcomeKind kind, {
+    int? protocol,
+    String? detail,
+  }) => HostOutcome(
     host: host,
     kind: kind,
     source: source,
     agents: cache.agents,
     lastGoodAt: cache.receivedAt,
     protocol: protocol,
+    detail: detail,
   );
 
   // debugPrint rather than dart:developer: only the former reaches logcat.
@@ -507,7 +528,11 @@ Future<HostOutcome> _poll(
     );
   } on HostFailure catch (error) {
     log(error.detail ?? error);
-    return failure(AgentOutcomeKind.of(error), protocol: error.protocol);
+    return failure(
+      AgentOutcomeKind.of(error),
+      protocol: error.protocol,
+      detail: error.detail,
+    );
   } on EngineRefused catch (error) {
     log(error);
     return failure(AgentOutcomeKind.protocolMismatch);

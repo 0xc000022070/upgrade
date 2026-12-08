@@ -2113,7 +2113,7 @@ void main() {
         await kindOf(
           () => openOn(tunnelTo(host, dialError: TimeoutException('connect'))),
         ),
-        HostFailureKind.unreachable,
+        HostFailureKind.timedOut,
       );
     });
 
@@ -2316,7 +2316,7 @@ void main() {
 
     final kind = await kindOf(() => openOn(tunnel));
 
-    expect(kind, HostFailureKind.unreachable);
+    expect(kind, HostFailureKind.timedOut);
     expect(host.closed, isFalse);
     host.authGate!.complete();
     await pumpEventQueue();

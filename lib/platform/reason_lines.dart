@@ -3,13 +3,24 @@ import 'dart:io';
 import 'package:upgrade/platform/device.dart';
 
 enum ReasonLine {
-  unresolved('unresolved', names: true),
+  unresolved('unresolved', names: true, hint: 'check the address or DNS'),
   unreachable('unreachable', names: true),
-  keyRejected('key rejected'),
+  offline('phone offline', hint: 'the phone has no network'),
+  noRoute('no route', names: true, hint: 'no network path to the host'),
+  timedOut('timed out', names: true, hint: 'host down, asleep or firewalled'),
+  refused('refused', names: true, hint: 'nothing listening on that port'),
+  handshakeFailed(
+    'handshake failed',
+    hint: "check sshd's banner and algorithms",
+  ),
+  keyRejected('key rejected', hint: 'the host does not accept this key'),
   shellRefused('shell refused'),
   streamClosed('stream closed'),
-  hostKeyUnverified('host key unverified'),
-  hostKeyChanged('host key changed'),
+  hostKeyUnverified(
+    'host key unverified',
+    hint: 'verify the host key in MACHINES',
+  ),
+  hostKeyChanged('host key changed', hint: 'the host is not the one pinned'),
   hostBusy('host busy'),
 
   protocolMismatch('protocol mismatch'),
@@ -34,16 +45,21 @@ enum ReasonLine {
   noSystemImage('no system image'),
   noRuntime('no simulator runtime');
 
-  const ReasonLine(this.words, {this.names = false});
+  const ReasonLine(this.words, {this.names = false, this.hint});
 
   final String words;
 
   final bool names;
 
+  final String? hint;
+
   String on(String host, {String? address}) {
     if (!names) return words;
     final line = '${host.toLowerCase()} $words';
-    return address != null && Device.vpn == false && isTailnetAddress(address)
+    return this != refused &&
+            address != null &&
+            Device.vpn == false &&
+            isTailnetAddress(address)
         ? '$line · vpn off'
         : line;
   }

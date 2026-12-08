@@ -620,7 +620,7 @@ class DeviceScreenController extends ChangeNotifier {
     if (_disposed) return;
     debugPrint('$appSlug.devices $hostName ${device.id}: $error');
     final failure = asHostFailure(error);
-    _lost = failure?.kind == HostFailureKind.unreachable;
+    _lost = failure?.kind.unanswered ?? false;
     if (_lost && _returned && reopen != null) {
       unawaited(_relive());
       return;

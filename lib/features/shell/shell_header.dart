@@ -603,7 +603,8 @@ class _ShellReasonRowState extends State<ShellReasonRow> {
               ),
             ),
           ),
-          if (detail != null && _open) _ReasonDetail(detail: detail),
+          if (detail != null && _open)
+            _ReasonDetail(detail: detail, hint: widget.kind.line.hint),
         ],
       ),
     );
@@ -611,9 +612,10 @@ class _ShellReasonRowState extends State<ShellReasonRow> {
 }
 
 class _ReasonDetail extends StatelessWidget {
-  const _ReasonDetail({required this.detail});
+  const _ReasonDetail({required this.detail, this.hint});
 
   final String detail;
+  final String? hint;
 
   @override
   Widget build(BuildContext context) {
@@ -635,7 +637,10 @@ class _ReasonDetail extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: _detailHeight),
               child: SingleChildScrollView(
-                child: Text(detail, style: context.tokens.rowSubtitle),
+                child: Text(
+                  hint == null ? detail : '$hint\n$detail',
+                  style: context.tokens.rowSubtitle,
+                ),
               ),
             ),
           ),
