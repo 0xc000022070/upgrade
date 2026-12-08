@@ -104,14 +104,9 @@ void main() {
     final state = AgentPanelState([
       HostOutcome(
         host: oak,
-        kind: AgentOutcomeKind.snapshot,
         agents: [agent('codex', workspace: 'w9', status: 'idle')],
       ),
-      HostOutcome(
-        host: pine,
-        kind: AgentOutcomeKind.snapshot,
-        agents: [claude],
-      ),
+      HostOutcome(host: pine, agents: [claude]),
     ]);
     await tester.pumpWidget(
       ProviderScope(
@@ -145,7 +140,6 @@ void main() {
         AgentPanelState([
           HostOutcome(
             host: oak,
-            kind: AgentOutcomeKind.snapshot,
             agents: [
               agent(
                 'claude',
@@ -181,7 +175,7 @@ void main() {
     await tester.pumpWidget(
       host(
         const AgentPanelState([
-          HostOutcome(host: oak, kind: AgentOutcomeKind.unreachable),
+          HostOutcome(host: oak, failure: HostFailureKind.unreachable),
         ]),
       ),
     );
@@ -204,7 +198,7 @@ void main() {
     await tester.pumpWidget(
       host(
         const AgentPanelState([
-          HostOutcome(host: oak, kind: AgentOutcomeKind.unreachable),
+          HostOutcome(host: oak, failure: HostFailureKind.unreachable),
         ]),
         retry: (host, {source = AgentSource.herdr}) {
           requested = host;
@@ -221,7 +215,7 @@ void main() {
     expect(find.text('RETRYING'), findsOneWidget);
 
     retried.complete(
-      const HostOutcome(host: oak, kind: AgentOutcomeKind.keyRejected),
+      const HostOutcome(host: oak, failure: HostFailureKind.keyRejected),
     );
     await ready(tester);
 
@@ -239,7 +233,7 @@ void main() {
     await tester.pumpWidget(
       host(
         const AgentPanelState([
-          HostOutcome(host: oak, kind: AgentOutcomeKind.unreachable),
+          HostOutcome(host: oak, failure: HostFailureKind.unreachable),
         ]),
         retry: (_, {source = AgentSource.herdr}) => Future.error(
           StateError('private key material must not reach the screen'),
@@ -264,7 +258,6 @@ void main() {
         AgentPanelState([
           HostOutcome(
             host: oak,
-            kind: AgentOutcomeKind.snapshot,
             agents: [
               agent('claude', workspace: 'wK', label: 'upgrade 2'),
               agent('codex', workspace: 'wR'),
@@ -291,7 +284,6 @@ void main() {
         AgentPanelState([
           HostOutcome(
             host: oak,
-            kind: AgentOutcomeKind.snapshot,
             agents: [
               agent('claude', workspace: 'wQ', session: 'lab'),
               agent('codex', workspace: 'wQ', session: 'default'),
@@ -314,12 +306,10 @@ void main() {
         AgentPanelState([
           HostOutcome(
             host: oak,
-            kind: AgentOutcomeKind.snapshot,
             agents: [agent('claude', workspace: 'wQ')],
           ),
           HostOutcome(
             host: pine,
-            kind: AgentOutcomeKind.snapshot,
             agents: [agent('codex', workspace: 'wQ', label: '~')],
           ),
         ]),
@@ -340,10 +330,9 @@ void main() {
         AgentPanelState([
           HostOutcome(
             host: oak,
-            kind: AgentOutcomeKind.snapshot,
             agents: [agent('claude', workspace: 'wQ')],
           ),
-          const HostOutcome(host: pine, kind: AgentOutcomeKind.keyRejected),
+          const HostOutcome(host: pine, failure: HostFailureKind.keyRejected),
         ]),
       ),
     );
@@ -363,7 +352,6 @@ void main() {
         AgentPanelState([
           HostOutcome(
             host: oak,
-            kind: AgentOutcomeKind.snapshot,
             agents: [
               agent('claude', workspace: 'wQ'),
               agent('codex', workspace: 'wQ'),
@@ -392,7 +380,6 @@ void main() {
         AgentPanelState([
           HostOutcome(
             host: oak,
-            kind: AgentOutcomeKind.snapshot,
             agents: [
               agent('claude', workspace: 'wQ', status: 'done'),
               agent('codex', workspace: 'wQ', status: 'idle'),
@@ -422,7 +409,6 @@ void main() {
         AgentPanelState([
           HostOutcome(
             host: oak,
-            kind: AgentOutcomeKind.snapshot,
             agents: [agent('', workspace: 'wQ')],
           ),
         ]),
@@ -447,7 +433,6 @@ void main() {
         AgentPanelState([
           HostOutcome(
             host: oak,
-            kind: AgentOutcomeKind.snapshot,
             agents: [agent('claude', workspace: 'wQ', status: 'working')],
           ),
         ]),

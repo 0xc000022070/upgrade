@@ -189,7 +189,6 @@ void main() {
               AgentPanelState([
                 HostOutcome(
                   host: pine,
-                  kind: AgentOutcomeKind.snapshot,
                   agents: agents,
                   lastGoodAt: DateTime.now(),
                 ),

@@ -26,9 +26,7 @@ void main() {
     'Connection failed',
     osError: OSError('Network is unreachable', 101),
   );
-  final kex = SSHInternalError(
-    StateError('No matching key exchange algorithm'),
-  );
+  final kex = SSHHandshakeError('No matching key exchange algorithm');
 
   final table = <(String, Object, HostKeyRefusal?, HostFailureKind?)>[
     ('lookup', lookup, null, HostFailureKind.unresolved),
@@ -40,7 +38,12 @@ void main() {
       HostFailureKind.refused,
     ),
     ('phone offline', offline, null, HostFailureKind.offline),
-    ('offline under ssh', SSHSocketError(offline), null, HostFailureKind.offline),
+    (
+      'offline under ssh',
+      SSHSocketError(offline),
+      null,
+      HostFailureKind.offline,
+    ),
     (
       'no route',
       const SocketException('x', osError: OSError('No route to host', 113)),
@@ -200,7 +203,10 @@ void main() {
     });
 
     test('a refusal on a tailnet address does not blame the vpn', () {
-      expect(ReasonLine.refused.on('nyx', address: '100.64.0.1'), 'nyx refused');
+      expect(
+        ReasonLine.refused.on('nyx', address: '100.64.0.1'),
+        'nyx refused',
+      );
     });
   });
 

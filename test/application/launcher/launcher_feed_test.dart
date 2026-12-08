@@ -43,14 +43,9 @@ AgentSnapshot _agent(
 HostOutcome _ok(
   List<AgentSnapshot> agents, {
   AgentSource source = AgentSource.herdr,
-}) => HostOutcome(
-  host: _pine,
-  kind: AgentOutcomeKind.snapshot,
-  agents: agents,
-  source: source,
-);
+}) => HostOutcome(host: _pine, agents: agents, source: source);
 
-const _down = HostOutcome(host: _pine, kind: AgentOutcomeKind.unreachable);
+const _down = HostOutcome(host: _pine, failure: HostFailureKind.unreachable);
 
 const OpenSend _send = (
   id: 's1',

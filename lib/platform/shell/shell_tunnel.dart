@@ -477,11 +477,7 @@ void _log(String endpoint, Object message) =>
 /// Null for anything unexpected: a bug in the layer above reads better as itself than as
 /// a reason line.
 HostFailure? shellFailureFor(Object error, [HostKeyRefusal? refusal]) {
-  final failure = translateHostFailure(
-    error,
-    refusal,
-    remap: const {},
-  );
+  final failure = translateHostFailure(error, refusal, remap: const {});
   return failure != null && shellFailureKinds.contains(failure.kind)
       ? failure
       : null;

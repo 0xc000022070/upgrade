@@ -41,7 +41,7 @@ AgentSnapshot agent(String name, String status) => AgentSnapshot(
 );
 
 HostOutcome answering(List<AgentSnapshot> agents, {Host on = oak}) =>
-    HostOutcome(host: on, kind: AgentOutcomeKind.snapshot, agents: agents);
+    HostOutcome(host: on, agents: agents);
 
 /// What a phone hands over when the reader raises the text size: a curve, not a factor,
 /// which gives a small size most of the rise and a large one almost none.
@@ -145,7 +145,7 @@ void main() {
       await pumpBar(tester, [
         HostOutcome(
           host: oak,
-          kind: AgentOutcomeKind.unreachable,
+          failure: HostFailureKind.unreachable,
           agents: const [],
         ),
         answering([agent('claude', 'blocked')], on: pine),
@@ -188,7 +188,7 @@ void main() {
   group('a host that stopped answering', () {
     testWidgets('says so beside the hosts that did', (tester) async {
       await pumpBar(tester, [
-        const HostOutcome(host: oak, kind: AgentOutcomeKind.unreachable),
+        const HostOutcome(host: oak, failure: HostFailureKind.unreachable),
         answering([agent('claude', 'working')], on: pine),
       ]);
 
@@ -201,7 +201,7 @@ void main() {
       await pumpBar(tester, [
         HostOutcome(
           host: oak,
-          kind: AgentOutcomeKind.unreachable,
+          failure: HostFailureKind.unreachable,
           agents: [agent('claude', 'working'), agent('codex', 'blocked')],
         ),
       ]);
@@ -211,8 +211,8 @@ void main() {
 
     testWidgets('carries its host where its own words do not', (tester) async {
       await pumpBar(tester, const [
-        HostOutcome(host: oak, kind: AgentOutcomeKind.keyRejected),
-        HostOutcome(host: pine, kind: AgentOutcomeKind.unreachable),
+        HostOutcome(host: oak, failure: HostFailureKind.keyRejected),
+        HostOutcome(host: pine, failure: HostFailureKind.unreachable),
       ]);
 
       expect(line(tester), 'OAK · KEY REJECTED +1');
@@ -222,8 +222,8 @@ void main() {
       tester,
     ) async {
       await pumpBar(tester, const [
-        HostOutcome(host: oak, kind: AgentOutcomeKind.unreachable),
-        HostOutcome(host: pine, kind: AgentOutcomeKind.keyRejected),
+        HostOutcome(host: oak, failure: HostFailureKind.unreachable),
+        HostOutcome(host: pine, failure: HostFailureKind.keyRejected),
       ]);
 
       expect(line(tester), 'OAK UNREACHABLE +1');
@@ -245,7 +245,7 @@ void main() {
       tester,
     ) async {
       await pumpBar(tester, [
-        const HostOutcome(host: oak, kind: AgentOutcomeKind.unreachable),
+        const HostOutcome(host: oak, failure: HostFailureKind.unreachable),
         answering([agent('claude', 'working')], on: pine),
       ]);
 
@@ -256,7 +256,7 @@ void main() {
       tester,
     ) async {
       await pumpBar(tester, [
-        const HostOutcome(host: oak, kind: AgentOutcomeKind.unreachable),
+        const HostOutcome(host: oak, failure: HostFailureKind.unreachable),
         answering([agent('claude', 'blocked')], on: pine),
       ]);
 

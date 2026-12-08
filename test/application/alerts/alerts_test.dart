@@ -553,13 +553,13 @@ void main() {
     });
 
     test('a refused credential is not among the failures it knocks on', () {
-      expect(AgentOutcomeKind.unreachable.retryable, isTrue);
-      expect(AgentOutcomeKind.unresolved.retryable, isTrue);
-      expect(AgentOutcomeKind.protocolMismatch.retryable, isTrue);
+      expect(HostFailureKind.unreachable.retryable, isTrue);
+      expect(HostFailureKind.unresolved.retryable, isTrue);
+      expect(HostFailureKind.protocolMismatch.retryable, isTrue);
 
-      expect(AgentOutcomeKind.keyRejected.retryable, isFalse);
-      expect(AgentOutcomeKind.hostKeyUnverified.retryable, isFalse);
-      expect(AgentOutcomeKind.hostKeyChanged.retryable, isFalse);
+      expect(HostFailureKind.keyRejected.retryable, isFalse);
+      expect(HostFailureKind.hostKeyUnverified.retryable, isFalse);
+      expect(HostFailureKind.hostKeyChanged.retryable, isFalse);
     });
 
     testWidgets('the loop stands on a refusal and knocks on a bad route', (
@@ -593,10 +593,10 @@ void main() {
   group('the watcher feed', () {
     Future<void> pump() => Future<void>.delayed(Duration.zero);
 
-    String report(AgentOutcomeKind kind) => jsonEncode(
+    String report(HostFailureKind? failure) => jsonEncode(
       WatcherReport(
         hostId: host.id,
-        kind: kind,
+        failure: failure,
         retryIn: const Duration(seconds: 5),
       ).toJson(),
     );
@@ -618,17 +618,17 @@ void main() {
       addTearDown(subscription.cancel);
 
       hosts.add(const [(host: host, source: AgentSource.herdr)]);
-      data.add(report(AgentOutcomeKind.unreachable));
+      data.add(report(HostFailureKind.unreachable));
       await pump();
-      expect(seen.last?.outcomes.single.kind, AgentOutcomeKind.unreachable);
+      expect(seen.last?.outcomes.single.failure, HostFailureKind.unreachable);
 
       running.add(false);
       await pump();
       expect(seen.last, isNull);
 
-      data.add(report(AgentOutcomeKind.snapshot));
+      data.add(report(null));
       await pump();
-      expect(seen.last?.outcomes.single.kind, AgentOutcomeKind.snapshot);
+      expect(seen.last?.outcomes.single.ok, isTrue);
     });
 
     testWidgets('asks after the service only while the app is seen', (
@@ -775,21 +775,21 @@ void main() {
       'the persistent line counts hosts when nothing is happening on them',
       () {
         expect(
-          watcherNotificationText([
-            const HostOutcome(host: host, kind: AgentOutcomeKind.snapshot),
-          ]),
+          watcherNotificationText([const HostOutcome(host: host)]),
           'WATCHING 1 HOST',
         );
         expect(
           watcherNotificationText(const [
-            HostOutcome(host: host, kind: AgentOutcomeKind.snapshot),
-            HostOutcome(host: host, kind: AgentOutcomeKind.snapshot),
+            HostOutcome(host: host),
+            HostOutcome(host: host),
           ]),
           'WATCHING 2 HOSTS',
         );
         expect(
           watcherNotificationText(
-            const [HostOutcome(host: host, kind: AgentOutcomeKind.unreachable)],
+            const [
+              HostOutcome(host: host, failure: HostFailureKind.unreachable),
+            ],
             retries: const {'h1': Duration(seconds: 30)},
           ),
           'OAK UNREACHABLE · RETRY 30S',
@@ -802,7 +802,6 @@ void main() {
         watcherNotificationText([
           HostOutcome(
             host: host,
-            kind: AgentOutcomeKind.snapshot,
             agents: [
               snapshot(pane: 'wQ:p1', status: 'working'),
               snapshot(pane: 'wQ:p2', status: 'working'),
@@ -820,12 +819,10 @@ void main() {
         watcherNotificationText([
           HostOutcome(
             host: host,
-            kind: AgentOutcomeKind.snapshot,
             agents: [snapshot(pane: 'wQ:p1', status: 'working')],
           ),
           HostOutcome(
             host: other,
-            kind: AgentOutcomeKind.snapshot,
             agents: [snapshot(pane: 'wR:p1', status: 'working')],
           ),
         ]),
@@ -838,7 +835,6 @@ void main() {
         watcherNotificationText([
           HostOutcome(
             host: host,
-            kind: AgentOutcomeKind.snapshot,
             agents: [
               snapshot(pane: 'wQ:p1', status: 'done'),
               snapshot(pane: 'wQ:p2', status: 'idle'),
@@ -855,7 +851,7 @@ void main() {
         agentTally([
           HostOutcome(
             host: host,
-            kind: AgentOutcomeKind.unreachable,
+            failure: HostFailureKind.unreachable,
             agents: [
               snapshot(pane: 'wQ:p1', status: 'working'),
               snapshot(pane: 'wQ:p2'),
@@ -863,7 +859,6 @@ void main() {
           ),
           HostOutcome(
             host: other,
-            kind: AgentOutcomeKind.snapshot,
             agents: [snapshot(pane: 'wR:p1', status: 'working')],
           ),
         ]),
@@ -876,10 +871,9 @@ void main() {
         watcherNotificationText([
           HostOutcome(
             host: host,
-            kind: AgentOutcomeKind.snapshot,
             agents: [snapshot(pane: 'wQ:p1', status: 'working')],
           ),
-          const HostOutcome(host: other, kind: AgentOutcomeKind.unreachable),
+          const HostOutcome(host: other, failure: HostFailureKind.unreachable),
         ]),
         'PINE UNREACHABLE',
       );
@@ -929,7 +923,7 @@ void main() {
   test('a watcher report round-trips between the isolates', () {
     final report = WatcherReport(
       hostId: 'h1',
-      kind: AgentOutcomeKind.unreachable,
+      failure: HostFailureKind.unreachable,
       agents: [snapshot()],
       lastGoodAt: DateTime.fromMillisecondsSinceEpoch(1750000000000),
       retryIn: const Duration(seconds: 20),
@@ -939,7 +933,7 @@ void main() {
       jsonDecode(jsonEncode(report.toJson())) as Map<String, Object?>,
     )!;
 
-    expect(decoded.kind, AgentOutcomeKind.unreachable);
+    expect(decoded.failure, HostFailureKind.unreachable);
     expect(decoded.agents.single.paneId, 'wQ:p1');
     expect(decoded.lastGoodAt, report.lastGoodAt);
     expect(decoded.retryIn, const Duration(seconds: 20));

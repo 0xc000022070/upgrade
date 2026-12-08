@@ -24,6 +24,7 @@ import 'package:upgrade/features/hosts/host_key_sheet.dart';
 import 'package:upgrade/features/hosts/link_probes.dart';
 import 'package:upgrade/features/hosts/phone_linux_picker.dart';
 import 'package:upgrade/brand.dart';
+import 'package:upgrade/platform/ssh/host_failure.dart';
 
 const _labelWidth = 96.0;
 
@@ -76,11 +77,7 @@ class MetaRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Meta(value, strong: strong, color: color),
-                      Meta(
-                        note!,
-                        color: context.tokens.textMuted,
-                        maxLines: 3,
-                      ),
+                      Meta(note!, color: context.tokens.textMuted, maxLines: 3),
                     ],
                   ),
           ),
@@ -124,8 +121,8 @@ class LinkRowState extends ConsumerState<LinkRow> {
 
   bool get _unverified =>
       widget.host.hostKey == null ||
-      widget.outcome?.kind == AgentOutcomeKind.hostKeyUnverified ||
-      widget.outcome?.kind == AgentOutcomeKind.hostKeyChanged;
+      widget.outcome?.failure == HostFailureKind.hostKeyUnverified ||
+      widget.outcome?.failure == HostFailureKind.hostKeyChanged;
 
   @override
   Widget build(BuildContext context) {

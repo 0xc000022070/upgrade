@@ -47,9 +47,7 @@ AgentSnapshot agent(String name, String status) => AgentSnapshot(
 );
 
 AgentPanelState panel(List<AgentSnapshot> agents, {Host on = oak}) =>
-    AgentPanelState([
-      HostOutcome(host: on, kind: AgentOutcomeKind.snapshot, agents: agents),
-    ]);
+    AgentPanelState([HostOutcome(host: on, agents: agents)]);
 
 Widget harness(
   FakePip pip,
@@ -256,14 +254,9 @@ void main() {
             AgentPanelState([
               HostOutcome(
                 host: oak,
-                kind: AgentOutcomeKind.snapshot,
                 agents: [agent('claude', 'blocked'), agent('codex', 'working')],
               ),
-              HostOutcome(
-                host: pine,
-                kind: AgentOutcomeKind.snapshot,
-                agents: [agent('amp', 'working')],
-              ),
+              HostOutcome(host: pine, agents: [agent('amp', 'working')]),
             ]),
           ),
           const PipPanel(),
@@ -324,7 +317,7 @@ void main() {
           pip,
           Stream.value(
             const AgentPanelState([
-              HostOutcome(host: oak, kind: AgentOutcomeKind.unreachable),
+              HostOutcome(host: oak, failure: HostFailureKind.unreachable),
             ]),
           ),
           const PipPanel(),

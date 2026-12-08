@@ -208,17 +208,8 @@ void main() {
     test('an engine session claims the herdr row of its pane', () {
       final engine = EngineAgents.snapshotOf(session(herdrPane: 'p2'))!;
       final linked = linkAgents([
-        HostOutcome(
-          host: host,
-          kind: AgentOutcomeKind.snapshot,
-          agents: [herdrRow('p1'), herdrRow('p2')],
-        ),
-        HostOutcome(
-          host: host,
-          kind: AgentOutcomeKind.snapshot,
-          source: AgentSource.engine,
-          agents: [engine],
-        ),
+        HostOutcome(host: host, agents: [herdrRow('p1'), herdrRow('p2')]),
+        HostOutcome(host: host, source: AgentSource.engine, agents: [engine]),
       ]);
 
       expect(linked.first.agents.map((agent) => agent.paneId), ['p1']);
@@ -231,17 +222,8 @@ void main() {
     test('a pane herdr does not report is left alone', () {
       final engine = EngineAgents.snapshotOf(session(herdrPane: 'p9'))!;
       final linked = linkAgents([
-        HostOutcome(
-          host: host,
-          kind: AgentOutcomeKind.snapshot,
-          agents: [herdrRow('p1')],
-        ),
-        HostOutcome(
-          host: host,
-          kind: AgentOutcomeKind.snapshot,
-          source: AgentSource.engine,
-          agents: [engine],
-        ),
+        HostOutcome(host: host, agents: [herdrRow('p1')]),
+        HostOutcome(host: host, source: AgentSource.engine, agents: [engine]),
       ]);
 
       expect(linked.first.agents, hasLength(1));

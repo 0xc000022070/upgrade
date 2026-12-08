@@ -486,7 +486,7 @@ void main() {
 
       HostOutcome? busy() => states
           .expand((state) => state.failures)
-          .where((outcome) => outcome.kind == AgentOutcomeKind.busy)
+          .where((outcome) => outcome.failure == HostFailureKind.busy)
           .firstOrNull;
       for (var i = 0; i < 200 && busy() == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));

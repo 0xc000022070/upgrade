@@ -22,6 +22,7 @@ import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:upgrade/platform/notifications/alert_actions.dart';
 import 'package:upgrade/platform/notifications/alert_notifications.dart';
 import 'package:upgrade/application/providers.dart';
+import 'package:upgrade/platform/ssh/host_failure.dart';
 
 import '../support/fake_shell.dart';
 import '../support/platform_channels.dart';
@@ -247,9 +248,7 @@ void main() {
             ...featureTestOverrides(db),
             agentsFeedProvider.overrideWith(
               (ref) => Stream.value(
-                const AgentPanelState([
-                  HostOutcome(host: host, kind: AgentOutcomeKind.snapshot),
-                ]),
+                const AgentPanelState([HostOutcome(host: host)]),
               ),
             ),
           ],
@@ -285,7 +284,7 @@ void main() {
             agentsFeedProvider.overrideWith(
               (ref) => Stream.value(
                 const AgentPanelState([
-                  HostOutcome(host: host, kind: AgentOutcomeKind.unreachable),
+                  HostOutcome(host: host, failure: HostFailureKind.unreachable),
                 ]),
               ),
             ),

@@ -719,8 +719,7 @@ class AgentWatcherHandler extends TaskHandler {
     }
     final text = outcomes.isEmpty
         ? watcherNotificationText([
-            for (final host in hosts.values)
-              HostOutcome(host: host, kind: AgentOutcomeKind.snapshot),
+            for (final host in hosts.values) HostOutcome(host: host),
           ])
         : watcherNotificationText(linkAgents(outcomes), retries: retries);
     _feedLauncher(outcomes);
@@ -892,14 +891,14 @@ class _HostLoop {
 
   Future<void> _run() async {
     while (!_stopped) {
-      var kind = AgentOutcomeKind.unreachable;
+      var kind = HostFailureKind.unreachable;
       var interrupted = false;
       try {
         await _connectAndWatch();
         // The stream ended without an error: the remote loop closed.
         throw const HostFailure.unreachable('watch stream ended');
       } on HostFailure catch (error) {
-        kind = AgentOutcomeKind.of(error);
+        kind = error.kind;
         interrupted = _interrupting;
         _interrupting = false;
         if (!interrupted) {
@@ -907,7 +906,7 @@ class _HostLoop {
           _reportFailure(kind, protocol: error.protocol);
         }
       } on EngineRefused catch (error) {
-        kind = AgentOutcomeKind.protocolMismatch;
+        kind = HostFailureKind.protocolMismatch;
         interrupted = _interrupting;
         _interrupting = false;
         if (!interrupted) {
@@ -937,7 +936,7 @@ class _HostLoop {
 
   /// [stop] closes the session, and closing it is what ends the watch, so the unwind would
   /// otherwise arrive here as an unreachable host.
-  void _reportFailure(AgentOutcomeKind kind, {int? protocol}) {
+  void _reportFailure(HostFailureKind kind, {int? protocol}) {
     if (_stopped) return;
     _report(
       kind,
@@ -1070,7 +1069,7 @@ class _HostLoop {
         );
       }
     }
-    _report(AgentOutcomeKind.snapshot);
+    _report(null);
   }
 
   Future<void> _post(
@@ -1094,14 +1093,14 @@ class _HostLoop {
     );
   }
 
-  void _report(AgentOutcomeKind kind, {int? protocol, Duration? retryIn}) {
+  void _report(HostFailureKind? failure, {int? protocol, Duration? retryIn}) {
     final requestId = _requestId;
     _requestId = null;
     onReport(
       WatcherReport(
         hostId: host.id,
         source: source,
-        kind: kind,
+        failure: failure,
         // A host that blinks does not empty the panel, so the last good agents ride along with
         // the failure.
         agents: _lastAgents,

@@ -407,7 +407,7 @@ void main() {
     final failed = AgentPanelState([
       const HostOutcome(
         host: _pine,
-        kind: AgentOutcomeKind.handshakeFailed,
+        failure: HostFailureKind.handshakeFailed,
         detail: 'no matching key exchange algorithm',
       ),
     ]);
@@ -449,9 +449,7 @@ void main() {
     expect(find.text('RETRYING'), findsOneWidget);
     expect(find.byKey(const ValueKey('shell-row-dot-h1')), findsNothing);
 
-    retried.complete(
-      const HostOutcome(host: _pine, kind: AgentOutcomeKind.snapshot),
-    );
+    retried.complete(const HostOutcome(host: _pine));
     await ready(tester);
 
     expect(find.text('0 agents · 0 blocked'), findsOneWidget);
@@ -554,7 +552,7 @@ void main() {
           keyId: _pine.keyId,
           hostKey: pin,
         ),
-        kind: AgentOutcomeKind.hostKeyUnverified,
+        failure: HostFailureKind.hostKeyUnverified,
       ),
     ]);
     var asked = 0;

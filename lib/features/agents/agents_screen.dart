@@ -306,7 +306,7 @@ class _FailureLineState extends ConsumerState<_FailureLine> {
                 ? 'never connected'
                 : agentSnapshotAge(DateTime.now(), timestamp),
           ),
-          if (!outcome.ok && outcome.kind.retryable)
+          if (!outcome.ok && outcome.retryable)
             PanelTextAction(
               label: _retrying ? 'RETRYING' : 'RETRY',
               onTap: _retrying ? null : _retry,

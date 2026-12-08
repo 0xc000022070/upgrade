@@ -1,0 +1,37 @@
+# a kex mismatch throws SSHHandshakeError
+#
+# Against dartssh2 4.1.0. Regenerate with `just pub dartssh2 generate`.
+
+diff --git a/lib/src/ssh_transport.dart b/lib/src/ssh_transport.dart
+index 4d9c7af..ce89c19 100644
+--- a/lib/src/ssh_transport.dart
++++ b/lib/src/ssh_transport.dart
+@@ -1742,22 +1742,22 @@ class SSHTransport {
+     );
+ 
+     if (_kexType == null) {
+-      throw StateError('No matching key exchange algorithm');
++      throw SSHHandshakeError('No matching key exchange algorithm');
+     }
+     if (_hostkeyType == null) {
+-      throw StateError('No matching host key algorithm');
++      throw SSHHandshakeError('No matching host key algorithm');
+     }
+     if (_clientCipherType == null) {
+-      throw StateError('No matching client cipher algorithm');
++      throw SSHHandshakeError('No matching client cipher algorithm');
+     }
+     if (_serverCipherType == null) {
+-      throw StateError('No matching server cipher algorithm');
++      throw SSHHandshakeError('No matching server cipher algorithm');
+     }
+     if (_clientMacType == null && !_clientCipherType!.isAead) {
+-      throw StateError('No matching client MAC algorithm');
++      throw SSHHandshakeError('No matching client MAC algorithm');
+     }
+     if (_serverMacType == null && !_serverCipherType!.isAead) {
+-      throw StateError('No matching server MAC algorithm');
++      throw SSHHandshakeError('No matching server MAC algorithm');
+     }
+ 
+     printDebug?.call('SSHTransport._kexType: $_kexType');

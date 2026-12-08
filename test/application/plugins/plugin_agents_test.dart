@@ -45,12 +45,11 @@ const _blocked = AgentSnapshot(
 final _panel = AgentPanelState([
   HostOutcome(
     host: _oak,
-    kind: AgentOutcomeKind.snapshot,
     agents: const [_blocked],
     lastGoodAt: DateTime.utc(2026, 10, 20, 12),
     source: AgentSource.engine,
   ),
-  const HostOutcome(host: _pine, kind: AgentOutcomeKind.unreachable),
+  const HostOutcome(host: _pine, failure: HostFailureKind.unreachable),
 ]);
 
 void main() {

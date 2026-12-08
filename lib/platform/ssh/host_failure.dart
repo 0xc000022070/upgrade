@@ -42,8 +42,20 @@ enum HostFailureKind {
 
   final ReasonLine line;
 
+  /// sshd counts failed authentications per source and locks the client out for an hour;
+  /// a refused credential is never knocked on again.
+  bool get retryable => switch (this) {
+    keyRejected || hostKeyUnverified || hostKeyChanged => false,
+    _ => true,
+  };
+
   bool get unanswered => switch (this) {
-    unresolved || unreachable || offline || noRoute || timedOut || refused => true,
+    unresolved ||
+    unreachable ||
+    offline ||
+    noRoute ||
+    timedOut ||
+    refused => true,
     _ => false,
   };
 }
@@ -113,7 +125,7 @@ bool _isLookupFailure(SocketException error) {
       said.contains('no address associated with hostname');
 }
 
-HostFailureKind _socketKind(SocketException error) {
+HostFailureKind socketFailureKind(SocketException error) {
   if (_isLookupFailure(error)) return HostFailureKind.unresolved;
   return switch (error.osError?.errorCode) {
     101 || 51 => HostFailureKind.offline,
@@ -126,12 +138,6 @@ HostFailureKind _socketKind(SocketException error) {
     _ => HostFailureKind.unreachable,
   };
 }
-
-/// dartssh2 throws a bare StateError, wrapped as internal, when the server's KEXINIT
-/// shares no algorithm with ours.
-bool _noMatchingAlgorithm(SSHInternalError error) =>
-    error.error is StateError &&
-    (error.error as StateError).message.startsWith('No matching');
 
 const _kexFailed = 3;
 
@@ -151,11 +157,9 @@ HostFailureKind? classifyHostFailure(Object error, [HostKeyRefusal? refusal]) =>
       SSHAuthAbortError() || SSHStateError() => HostFailureKind.streamClosed,
       SSHSocketError() =>
         classifyHostFailure(error.error) ?? HostFailureKind.unreachable,
-      SocketException() => _socketKind(error),
+      SocketException() => socketFailureKind(error),
       TimeoutException() => HostFailureKind.timedOut,
       SSHHandshakeError() => HostFailureKind.handshakeFailed,
-      SSHInternalError() when _noMatchingAlgorithm(error) =>
-        HostFailureKind.handshakeFailed,
       SSHDisconnectError(reasonCode: _kexFailed) =>
         HostFailureKind.handshakeFailed,
       SSHError() => HostFailureKind.unreachable,
@@ -189,7 +193,7 @@ String failureWords(Object error) => switch (error) {
   SSHSocketError() => failureWords(error.error),
   SocketException() => socketWords(error),
   TimeoutException() => timeoutWords(error),
-  SSHInternalError(error: StateError(:final message)) => message.toLowerCase(),
+  SSHHandshakeError(:final message) => message.toLowerCase(),
   _ => '$error',
 };
 

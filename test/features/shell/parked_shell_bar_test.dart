@@ -295,7 +295,6 @@ void main() {
               AgentPanelState([
                 HostOutcome(
                   host: _pine,
-                  kind: AgentOutcomeKind.snapshot,
                   agents: [
                     AgentSnapshot(
                       session: 'default',

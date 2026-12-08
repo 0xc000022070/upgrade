@@ -84,7 +84,7 @@ void main() {
 
     await store.delete('key-a');
     final outcome = await poll(host);
-    expect(outcome.kind, AgentOutcomeKind.keyRejected);
+    expect(outcome.failure, HostFailureKind.keyRejected);
     expect(dialledWith, hasLength(2));
   });
 

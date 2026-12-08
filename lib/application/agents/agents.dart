@@ -19,46 +19,10 @@ import 'package:upgrade/platform/herdr/watcher_backoff.dart';
 import 'package:upgrade/platform/ssh/keys.dart';
 import 'package:upgrade/brand.dart';
 
-enum AgentOutcomeKind {
-  snapshot(null),
-  unreachable(HostFailureKind.unreachable),
-  unresolved(HostFailureKind.unresolved),
-  offline(HostFailureKind.offline),
-  noRoute(HostFailureKind.noRoute),
-  timedOut(HostFailureKind.timedOut),
-  refused(HostFailureKind.refused),
-  handshakeFailed(HostFailureKind.handshakeFailed),
-  keyRejected(HostFailureKind.keyRejected),
-  protocolMismatch(HostFailureKind.protocolMismatch),
-  noEngine(HostFailureKind.noEngine),
-  noHerdr(HostFailureKind.noHerdr),
-  hostKeyUnverified(HostFailureKind.hostKeyUnverified),
-  hostKeyChanged(HostFailureKind.hostKeyChanged),
-  busy(HostFailureKind.busy);
-
-  const AgentOutcomeKind(this.failure);
-
-  final HostFailureKind? failure;
-
-  static AgentOutcomeKind of(HostFailure failure) => values.firstWhere(
-    (kind) => kind.failure == failure.kind,
-    orElse: () => unreachable,
-  );
-
-  bool get unanswered => this == busy || (failure?.unanswered ?? false);
-
-  /// sshd counts failed authentications per source and locks the client out for an hour;
-  /// a refused credential is never knocked on again.
-  bool get retryable => switch (this) {
-    keyRejected || hostKeyUnverified || hostKeyChanged => false,
-    _ => true,
-  };
-}
-
 class HostOutcome {
   const HostOutcome({
     required this.host,
-    required this.kind,
+    this.failure,
     this.agents = const [],
     this.lastGoodAt,
     this.protocol,
@@ -67,7 +31,9 @@ class HostOutcome {
   });
 
   final Host host;
-  final AgentOutcomeKind kind;
+
+  /// Null when the host answered with its agents.
+  final HostFailureKind? failure;
   final AgentSource source;
 
   String get key => channelKey(host.id, source);
@@ -83,9 +49,14 @@ class HostOutcome {
     return parts.isEmpty ? null : parts.join(' · ');
   }
 
-  bool get ok => kind == AgentOutcomeKind.snapshot;
+  bool get ok => failure == null;
 
-  ReasonLine? get _line => kind.failure?.line;
+  bool get retryable => failure?.retryable ?? true;
+
+  bool get unanswered =>
+      failure == HostFailureKind.busy || (failure?.unanswered ?? false);
+
+  ReasonLine? get _line => failure?.line;
 
   String get reason {
     return _line?.reason(
@@ -105,22 +76,22 @@ class HostOutcome {
 
   String get _word => source == AgentSource.herdr ? 'HERDR' : 'AGENTS';
 
-  String get diagnostic => switch (kind) {
-    AgentOutcomeKind.snapshot => 'agent integration available',
-    AgentOutcomeKind.unreachable => '$_word check could not reach host',
-    AgentOutcomeKind.unresolved => '$_word host name did not resolve',
-    AgentOutcomeKind.offline => 'the phone has no network',
-    AgentOutcomeKind.noRoute => '$_word check found no route to host',
-    AgentOutcomeKind.timedOut => '$_word check timed out',
-    AgentOutcomeKind.refused => 'host refused the SSH port',
-    AgentOutcomeKind.handshakeFailed => 'SSH handshake failed',
-    AgentOutcomeKind.keyRejected => 'check SSH key in MACHINES',
-    AgentOutcomeKind.protocolMismatch => '$_word protocol is not supported',
-    AgentOutcomeKind.noEngine => 'install upgraded on the host',
-    AgentOutcomeKind.noHerdr => 'install herdr on the host',
-    AgentOutcomeKind.hostKeyUnverified => 'verify host key in MACHINES',
-    AgentOutcomeKind.hostKeyChanged => 'host key changed; verify in MACHINES',
-    AgentOutcomeKind.busy => ReasonLine.hostBusy.on(host.name),
+  String get diagnostic => switch (failure) {
+    null => 'agent integration available',
+    HostFailureKind.unresolved => '$_word host name did not resolve',
+    HostFailureKind.offline => 'the phone has no network',
+    HostFailureKind.noRoute => '$_word check found no route to host',
+    HostFailureKind.timedOut => '$_word check timed out',
+    HostFailureKind.refused => 'host refused the SSH port',
+    HostFailureKind.handshakeFailed => 'SSH handshake failed',
+    HostFailureKind.keyRejected => 'check SSH key in MACHINES',
+    HostFailureKind.protocolMismatch => '$_word protocol is not supported',
+    HostFailureKind.noEngine => 'install upgraded on the host',
+    HostFailureKind.noHerdr => 'install herdr on the host',
+    HostFailureKind.hostKeyUnverified => 'verify host key in MACHINES',
+    HostFailureKind.hostKeyChanged => 'host key changed; verify in MACHINES',
+    HostFailureKind.busy => ReasonLine.hostBusy.on(host.name),
+    _ => '$_word check could not reach host',
   };
 }
 
@@ -153,7 +124,7 @@ List<HostOutcome> linkAgents(List<HostOutcome> outcomes) {
     for (final outcome in outcomes)
       HostOutcome(
         host: outcome.host,
-        kind: outcome.kind,
+        failure: outcome.failure,
         source: outcome.source,
         lastGoodAt: outcome.lastGoodAt,
         protocol: outcome.protocol,
@@ -445,8 +416,8 @@ Stream<AgentPanelState> _pollHosts(
               ?latest[channelKey(channel.host.id, channel.source)],
           ]),
         );
-        if (!outcome.kind.retryable) return;
-        if (outcome.kind.unanswered) {
+        if (!outcome.retryable) return;
+        if (outcome.unanswered) {
           backoff.advance();
           await Future<void>.delayed(backoff.current);
         } else {
@@ -482,19 +453,16 @@ Future<HostOutcome> _poll(
     AgentSource.herdr => fetches.herdr,
     AgentSource.engine => fetches.engine,
   };
-  HostOutcome failure(
-    AgentOutcomeKind kind, {
-    int? protocol,
-    String? detail,
-  }) => HostOutcome(
-    host: host,
-    kind: kind,
-    source: source,
-    agents: cache.agents,
-    lastGoodAt: cache.receivedAt,
-    protocol: protocol,
-    detail: detail,
-  );
+  HostOutcome failure(HostFailureKind kind, {int? protocol, String? detail}) =>
+      HostOutcome(
+        host: host,
+        failure: kind,
+        source: source,
+        agents: cache.agents,
+        lastGoodAt: cache.receivedAt,
+        protocol: protocol,
+        detail: detail,
+      );
 
   // debugPrint rather than dart:developer: only the former reaches logcat.
   void log(Object error) => debugPrint('$appSlug.herdr ${host.name}: $error');
@@ -502,7 +470,7 @@ Future<HostOutcome> _poll(
   final privateKey = await keys.privateKey(host.keyId);
   if (privateKey == null) {
     log('no private key stored for ${host.keyId}');
-    return failure(AgentOutcomeKind.keyRejected);
+    return failure(HostFailureKind.keyRejected);
   }
   final asked = ++cache._asked;
   try {
@@ -521,21 +489,16 @@ Future<HostOutcome> _poll(
     }
     return HostOutcome(
       host: host,
-      kind: AgentOutcomeKind.snapshot,
       source: source,
       agents: cache.agents,
       lastGoodAt: cache.receivedAt,
     );
   } on HostFailure catch (error) {
     log(error.detail ?? error);
-    return failure(
-      AgentOutcomeKind.of(error),
-      protocol: error.protocol,
-      detail: error.detail,
-    );
+    return failure(error.kind, protocol: error.protocol, detail: error.detail);
   } on EngineRefused catch (error) {
     log(error);
-    return failure(AgentOutcomeKind.protocolMismatch);
+    return failure(HostFailureKind.protocolMismatch);
   }
 }
 

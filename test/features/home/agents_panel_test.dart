@@ -69,12 +69,7 @@ AgentPanelState snapshotOf(
   DateTime? receivedAt,
   Host on = hostA,
 }) => AgentPanelState([
-  HostOutcome(
-    host: on,
-    kind: AgentOutcomeKind.snapshot,
-    agents: agents,
-    lastGoodAt: receivedAt,
-  ),
+  HostOutcome(host: on, agents: agents, lastGoodAt: receivedAt),
 ]);
 
 Widget host(AgentPanelState state, {DateTime? now}) => ProviderScope(
@@ -158,7 +153,6 @@ void main() {
     final state = AgentPanelState([
       HostOutcome(
         host: hostA,
-        kind: AgentOutcomeKind.snapshot,
         agents: [
           agent(
             pane: 'w9:p1',
@@ -169,11 +163,7 @@ void main() {
           ),
         ],
       ),
-      HostOutcome(
-        host: hostB,
-        kind: AgentOutcomeKind.snapshot,
-        agents: [claude],
-      ),
+      HostOutcome(host: hostB, agents: [claude]),
     ]);
     await tester.pumpWidget(
       ProviderScope(
@@ -326,7 +316,7 @@ void main() {
         (state) =>
             state.outcomes.length == 2 &&
             state.failures.length == 1 &&
-            state.failures.single.kind == AgentOutcomeKind.unreachable &&
+            state.failures.single.failure == HostFailureKind.unreachable &&
             state.agents.length == 1,
       ),
     );
@@ -455,7 +445,7 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
     final both = states.last;
     expect(both.outcomes.map((outcome) => outcome.host.id), ['a', 'b']);
-    expect(both.failures.single.kind, AgentOutcomeKind.unreachable);
+    expect(both.failures.single.failure, HostFailureKind.unreachable);
     expect(both.agents, hasLength(1));
 
     subscription.close();
@@ -559,7 +549,7 @@ void main() {
       () => states.any(
         (state) =>
             state.failures.length == 1 &&
-            state.failures.single.kind == AgentOutcomeKind.unresolved,
+            state.failures.single.failure == HostFailureKind.unresolved,
       ),
     );
   });
@@ -576,7 +566,7 @@ void main() {
           user: 'developer',
           keyId: 'k1',
         ),
-        kind: AgentOutcomeKind.unresolved,
+        failure: HostFailureKind.unresolved,
         lastGoodAt: now.subtract(const Duration(seconds: 12)),
       ),
     ]);
@@ -591,8 +581,8 @@ void main() {
     tester,
   ) async {
     const state = AgentPanelState([
-      HostOutcome(host: hostA, kind: AgentOutcomeKind.unresolved),
-      HostOutcome(host: hostB, kind: AgentOutcomeKind.keyRejected),
+      HostOutcome(host: hostA, failure: HostFailureKind.unresolved),
+      HostOutcome(host: hostB, failure: HostFailureKind.keyRejected),
     ]);
     await tester.pumpWidget(host(state));
 
@@ -607,12 +597,12 @@ void main() {
     final state = AgentPanelState([
       HostOutcome(
         host: hostA,
-        kind: AgentOutcomeKind.unreachable,
+        failure: HostFailureKind.unreachable,
         lastGoodAt: now.subtract(const Duration(minutes: 1)),
       ),
       HostOutcome(
         host: hostA,
-        kind: AgentOutcomeKind.unreachable,
+        failure: HostFailureKind.unreachable,
         source: AgentSource.engine,
         lastGoodAt: now.subtract(const Duration(seconds: 50)),
       ),
@@ -769,7 +759,7 @@ void main() {
           user: 'developer',
           keyId: 'k1',
         ),
-        kind: AgentOutcomeKind.unreachable,
+        failure: HostFailureKind.unreachable,
         lastGoodAt: now.subtract(const Duration(seconds: 12)),
       ),
     ]);
@@ -786,7 +776,6 @@ void main() {
     final state = AgentPanelState([
       HostOutcome(
         host: hostA,
-        kind: AgentOutcomeKind.snapshot,
         agents: [
           agent(
             pane: 'wQ:p1',
@@ -798,7 +787,7 @@ void main() {
         ],
         lastGoodAt: now,
       ),
-      const HostOutcome(host: hostB, kind: AgentOutcomeKind.keyRejected),
+      const HostOutcome(host: hostB, failure: HostFailureKind.keyRejected),
     ]);
     await tester.pumpWidget(host(state, now: now));
 
@@ -809,10 +798,10 @@ void main() {
 
   testWidgets('two failing hosts each say which host they are', (tester) async {
     const state = AgentPanelState([
-      HostOutcome(host: hostA, kind: AgentOutcomeKind.keyRejected),
+      HostOutcome(host: hostA, failure: HostFailureKind.keyRejected),
       HostOutcome(
         host: hostB,
-        kind: AgentOutcomeKind.protocolMismatch,
+        failure: HostFailureKind.protocolMismatch,
         protocol: 9,
       ),
     ]);

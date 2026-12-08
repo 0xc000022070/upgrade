@@ -37,10 +37,12 @@ AlertTarget alertTargetFor(
   hostKey: host.hostKey,
 );
 
+const _answered = 'snapshot';
+
 class WatcherReport {
   const WatcherReport({
     required this.hostId,
-    required this.kind,
+    this.failure,
     this.source = AgentSource.herdr,
     this.agents = const [],
     this.lastGoodAt,
@@ -53,7 +55,7 @@ class WatcherReport {
   final AgentSource source;
 
   String get key => channelKey(hostId, source);
-  final AgentOutcomeKind kind;
+  final HostFailureKind? failure;
   final List<AgentSnapshot> agents;
   final DateTime? lastGoodAt;
   final int? protocol;
@@ -64,7 +66,7 @@ class WatcherReport {
   Map<String, Object?> toJson() => {
     'host_id': hostId,
     if (source != AgentSource.herdr) 'source': source.name,
-    'kind': kind.name,
+    'kind': failure?.name ?? _answered,
     'agents': [for (final agent in agents) agent.toJson()],
     'last_good_at': lastGoodAt?.millisecondsSinceEpoch,
     'protocol': protocol,
@@ -73,11 +75,14 @@ class WatcherReport {
   };
 
   static WatcherReport? fromJson(Map<String, Object?> json) {
-    final kind = AgentOutcomeKind.values
-        .where((value) => value.name == json['kind'])
+    final kind = json['kind'];
+    final failure = HostFailureKind.values
+        .where((value) => value.name == kind)
         .firstOrNull;
     final hostId = json['host_id'];
-    if (kind == null || hostId is! String) return null;
+    if ((failure == null && kind != _answered) || hostId is! String) {
+      return null;
+    }
     final agents = json['agents'];
     final lastGood = json['last_good_at'];
     final retry = json['retry_ms'];
@@ -88,7 +93,7 @@ class WatcherReport {
               .where((value) => value.name == json['source'])
               .firstOrNull ??
           AgentSource.herdr,
-      kind: kind,
+      failure: failure,
       agents: [
         if (agents is List<Object?>)
           for (final agent in agents)
@@ -107,7 +112,7 @@ class WatcherReport {
 
   HostOutcome toOutcome(Host host) => HostOutcome(
     host: host,
-    kind: kind,
+    failure: failure,
     source: source,
     agents: agents,
     lastGoodAt: lastGoodAt,

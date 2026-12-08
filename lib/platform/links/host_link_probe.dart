@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:upgrade/platform/ssh/host_failure.dart';
+
 enum LinkStatus {
   unknown,
 
@@ -105,12 +107,9 @@ String? identificationSoftware(String line) {
   return software.isEmpty ? null : software;
 }
 
-LinkStatus _socketStatus(SocketException error) {
-  if (error.message.contains('Failed host lookup')) {
-    return LinkStatus.unresolved;
-  }
-  // 111 on Linux and Android, 61 on the darwin hosts the app is developed on.
-  final code = error.osError?.errorCode;
-  if (code == 111 || code == 61) return LinkStatus.refused;
-  return LinkStatus.noRoute;
-}
+LinkStatus _socketStatus(SocketException error) =>
+    switch (socketFailureKind(error)) {
+      HostFailureKind.unresolved => LinkStatus.unresolved,
+      HostFailureKind.refused => LinkStatus.refused,
+      _ => LinkStatus.noRoute,
+    };

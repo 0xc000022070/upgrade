@@ -96,7 +96,10 @@ void main() {
       expect(const HostFailure.keyRejected().reason('OAK'), line);
       expect(HostFailureKind.keyRejected.line.on('OAK'), line);
       expect(
-        const HostOutcome(host: oak, kind: AgentOutcomeKind.keyRejected).reason,
+        const HostOutcome(
+          host: oak,
+          failure: HostFailureKind.keyRejected,
+        ).reason,
         line,
       );
     });
@@ -106,7 +109,10 @@ void main() {
       expect(const HostFailure.unreachable().reason('OAK'), line);
       expect(HostFailureKind.unreachable.line.on('OAK'), line);
       expect(
-        const HostOutcome(host: oak, kind: AgentOutcomeKind.unreachable).reason,
+        const HostOutcome(
+          host: oak,
+          failure: HostFailureKind.unreachable,
+        ).reason,
         line,
       );
     });
@@ -122,7 +128,7 @@ void main() {
       expect(
         const HostOutcome(
           host: oak,
-          kind: AgentOutcomeKind.hostKeyChanged,
+          failure: HostFailureKind.hostKeyChanged,
         ).reason,
         line,
       );
@@ -133,7 +139,7 @@ void main() {
       expect(
         const HostOutcome(
           host: oak,
-          kind: AgentOutcomeKind.protocolMismatch,
+          failure: HostFailureKind.protocolMismatch,
           protocol: 3,
         ).reason,
         'protocol 3',
@@ -144,7 +150,7 @@ void main() {
       const line = 'no herdr';
       expect(const HostFailure.noHerdr().reason('OAK'), line);
       expect(
-        const HostOutcome(host: oak, kind: AgentOutcomeKind.noHerdr).reason,
+        const HostOutcome(host: oak, failure: HostFailureKind.noHerdr).reason,
         line,
       );
     });
@@ -164,7 +170,7 @@ void main() {
       for (final failure in failures) {
         final outcome = HostOutcome(
           host: oak,
-          kind: AgentOutcomeKind.of(failure),
+          failure: failure.kind,
           protocol: failure.protocol,
         );
         expect(outcome.reason, failure.reason(oak.name, address: oak.address));
@@ -172,20 +178,16 @@ void main() {
     });
 
     test('a snapshot is not a failure and has no line', () {
-      expect(
-        const HostOutcome(host: oak, kind: AgentOutcomeKind.snapshot).reason,
-        '',
-      );
+      expect(const HostOutcome(host: oak).reason, '');
     });
   });
 
   group('the one surface that shows a failure and counts the rest', () {
     test('writes the host in once, whatever the line already carries', () {
-      for (final kind in AgentOutcomeKind.values) {
-        if (kind == AgentOutcomeKind.snapshot) continue;
+      for (final kind in HostFailureKind.values) {
         final named = HostOutcome(
           host: oak,
-          kind: kind,
+          failure: kind,
           protocol: 3,
         ).namedReason;
         expect(
@@ -200,21 +202,21 @@ void main() {
       expect(
         const HostOutcome(
           host: oak,
-          kind: AgentOutcomeKind.unreachable,
+          failure: HostFailureKind.unreachable,
         ).namedReason,
         'oak unreachable',
       );
       expect(
         const HostOutcome(
           host: oak,
-          kind: AgentOutcomeKind.keyRejected,
+          failure: HostFailureKind.keyRejected,
         ).namedReason,
         'oak · key rejected',
       );
       expect(
         const HostOutcome(
           host: oak,
-          kind: AgentOutcomeKind.protocolMismatch,
+          failure: HostFailureKind.protocolMismatch,
           protocol: 3,
         ).namedReason,
         'oak · protocol 3',
@@ -222,13 +224,7 @@ void main() {
     });
 
     test('a snapshot is no failure and is not prefixed into one', () {
-      expect(
-        const HostOutcome(
-          host: oak,
-          kind: AgentOutcomeKind.snapshot,
-        ).namedReason,
-        '',
-      );
+      expect(const HostOutcome(host: oak).namedReason, '');
     });
   });
 

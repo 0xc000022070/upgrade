@@ -146,12 +146,7 @@ void main() {
   group('the pane state', () {
     AgentPanelState feed(List<AgentSnapshot> agents, {DateTime? at}) =>
         AgentPanelState([
-          HostOutcome(
-            host: _host,
-            kind: AgentOutcomeKind.snapshot,
-            agents: agents,
-            lastGoodAt: at,
-          ),
+          HostOutcome(host: _host, agents: agents, lastGoodAt: at),
         ]);
 
     test('is the agent on the pane while the host shows it', () {
