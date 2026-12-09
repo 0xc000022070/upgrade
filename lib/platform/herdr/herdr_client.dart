@@ -1505,6 +1505,16 @@ class HerdrClient {
   /// in is not the directory the shell is standing in. A null [paneId] asks for the
   /// focused pane.
   static String? parsePaneCwd(String source, String? paneId) {
+    final cwd = _listedPane(source, paneId)?['cwd'];
+    return cwd is String && cwd.startsWith('/') ? cwd : null;
+  }
+
+  static AgentKind? parseFocusedAgent(String source) {
+    final agent = _listedPane(source, null)?['agent'];
+    return agent is String ? AgentKind.lookup(agent) : null;
+  }
+
+  static Map<String, Object?>? _listedPane(String source, String? paneId) {
     Object? decoded;
     try {
       decoded = jsonDecode(source);
@@ -1519,9 +1529,7 @@ class HerdrClient {
       final wanted = paneId == null
           ? pane['focused'] == true
           : pane['pane_id'] == paneId;
-      if (!wanted) continue;
-      final cwd = pane['cwd'];
-      return cwd is String && cwd.startsWith('/') ? cwd : null;
+      if (wanted) return pane;
     }
     return null;
   }

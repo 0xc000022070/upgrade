@@ -36,6 +36,20 @@ void main() {
     expect(HerdrCommands.agents('lab'), contains('agent list --json'));
   });
 
+  test('the focused pane names its agent, and a plain shell names none', () {
+    String list(String? agent) => jsonEncode({
+      'result': {
+        'panes': [
+          {'pane_id': 'w:p1', 'focused': false, 'agent': 'codex'},
+          {'pane_id': 'w:p2', 'focused': true, 'agent': ?agent},
+        ],
+      },
+    });
+    expect(HerdrClient.parseFocusedAgent(list('claude')), isA<ClaudeKind>());
+    expect(HerdrClient.parseFocusedAgent(list(null)), isNull);
+    expect(HerdrClient.parseFocusedAgent('not json'), isNull);
+  });
+
   test('an agent herdr has not named or titled yet still lists', () {
     final agents = HerdrClient.parseAgentList(const {
       'type': 'agent_list',

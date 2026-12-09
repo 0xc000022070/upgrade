@@ -929,6 +929,16 @@ class ShellSessions extends ChangeNotifier {
     return _stillOn(session, connection) ? agent : null;
   }
 
+  Future<AgentKind?> agentUnderHerdr(ShellSession session) async {
+    final connection = session.connection;
+    if (connection == null || session.state is! ShellLive) return null;
+    final queries = _queries(session, connection);
+    final herdr = (await queries.place(session.mark))?.herdrSession;
+    if (herdr == null) return null;
+    final agent = await queries.focusedPaneAgent(herdr);
+    return _stillOn(session, connection) ? agent : null;
+  }
+
   Future<AgentKind?> agentFromPane(ShellSession session) async {
     final connection = session.connection;
     final pane = session.pane;

@@ -33,6 +33,16 @@ class HostQueries {
     return out == null ? null : HerdrClient.parsePaneCwd(out, pane);
   }
 
+  Future<AgentKind?> focusedPaneAgent(String session) async {
+    if (!HerdrCommands.isSessionName(session)) return null;
+    final out = await _ask(
+      'pane agent',
+      HerdrCommands.panes(session),
+      timeout: agentProbeDeadline,
+    );
+    return out == null ? null : HerdrClient.parseFocusedAgent(out);
+  }
+
   Future<AgentKind?> foreground(String mark) async {
     final out = await _ask(
       'foreground probe',

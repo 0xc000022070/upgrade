@@ -246,7 +246,8 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
 
   Future<MicRelay?> _claudeRelay(ShellSession session) async {
     final agent = session.pane == null
-        ? await _store.agentFromHost(session)
+        ? await _store.agentFromHost(session) ??
+              await _store.agentUnderHerdr(session)
         : await _store.agentFromPane(session);
     if (agent?.name != 'claude' || !mounted) return null;
     return ref.read(micRelayOpenerProvider)(session.host);
