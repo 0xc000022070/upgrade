@@ -14,6 +14,7 @@ import 'package:upgrade/design/motion.dart';
 import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/design/tokens.dart';
 import 'package:upgrade/platform/herdr/herdr_client.dart';
+import 'package:upgrade/platform/voice/mic_relay.dart';
 import 'package:upgrade/platform/voice/speech.dart';
 import 'package:upgrade/platform/voice/voice_pack.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
@@ -32,12 +33,32 @@ const _recordingFailed = 'RECORDING FAILED';
 
 const _voiceFailed = 'VOICE FAILED';
 
+const _noHostAudio = 'NO HOST AUDIO';
+
+const _deaf = 'CLAUDE DID NOT LISTEN';
+
+/// Claude Code reads a held key from the repeats: it ends the hold when none comes for
+/// 120 ms.
+const _spaceEvery = Duration(milliseconds: 30);
+
+const _listenWithin = Duration(seconds: 3);
+
+const _playOut = Duration(seconds: 5);
+
 const _getPack = 'GET THE VOICE PACK IN SYS\u00a0·\u00a0VOICE';
 
 const _advice = {
   _micDenied: 'ALLOW THE MICROPHONE IN ANDROID SETTINGS',
   _recordingFailed: 'TRY AGAIN',
   _voiceFailed: 'TRY AGAIN',
+  _noHostAudio: 'THE HOST NEEDS PIPEWIRE OR PULSEAUDIO',
+  _deaf: 'TURN ON VOICE IN CLAUDE CODE',
+};
+
+String? _relayFailure((int?, String) exit) => switch (exit) {
+  (0, _) => null,
+  (3, _) => _noHostAudio,
+  _ => _voiceFailed,
 };
 
 AgentKind? paneAgent(ShellSession session, Iterable<AgentSnapshot> agents) {
@@ -80,6 +101,7 @@ class ShellDictation extends ChangeNotifier {
     required this.onType,
     required this.onLanded,
     this.voice,
+    this.relay,
     Stream<SpeechEvent>? events,
   }) {
     _events = (events ?? Speech.events).listen(_onEvent);
@@ -90,6 +112,8 @@ class ShellDictation extends ChangeNotifier {
   final void Function(ShellSession session) onLanded;
 
   final Transcriber? Function()? voice;
+
+  final Future<MicRelay?>? Function(ShellSession session)? relay;
 
   late final StreamSubscription<SpeechEvent> _events;
 
@@ -110,6 +134,15 @@ class ShellDictation extends ChangeNotifier {
   String? _failure;
   Timer? _clear;
   final _levels = ValueNotifier<VoiceLevels>(_quiet);
+
+  MicRelay? _relay;
+  StreamSubscription<String>? _relayLines;
+  List<Uint8List>? _early;
+  Timer? _spaces;
+  var _spacesSent = 0;
+  Timer? _deafTimer;
+  var _listened = false;
+  Completer<String?>? _played;
 
   ValueListenable<VoiceLevels> get levels => _levels;
 
@@ -153,19 +186,102 @@ class ShellDictation extends ChangeNotifier {
     }
     if (hearing) return;
     _reset(notify: false);
+    final route = relay?.call(session);
+    if (route == null) return _hear(session, null);
+    _phase = _Phase.starting;
+    _session = session;
+    _hold = Timer(voiceHold, () => _held = true);
+    _early = [];
+    final run = _run;
+    notifyListeners();
+    final recording = Speech.record();
+    final MicRelay? host;
+    try {
+      host = await route;
+    } on Object {
+      if (run == _run) _fail(_voiceFailed);
+      _drop(recording);
+      return;
+    }
+    if (run != _run) {
+      host?.abort();
+      _drop(recording);
+      return;
+    }
+    if (host == null) return _hear(session, recording);
+    _route(host, session, run);
+    _started(await recording, run);
+  }
+
+  void _drop(Future<SpeechStart> recording) => unawaited(
+    recording.then((answer) async {
+      if (answer == SpeechStart.listening) await Speech.discard();
+    }),
+  );
+
+  Future<void> _hear(
+    ShellSession session,
+    Future<SpeechStart>? recording,
+  ) async {
     final voice = _voice = this.voice?.call();
     if (voice == null) {
+      if (recording != null) _drop(recording);
       _fail(_noPack);
       return;
     }
     _phase = _Phase.starting;
     _session = session;
-    _hold = Timer(voiceHold, () => _held = true);
+    if (recording == null) _hold = Timer(voiceHold, () => _held = true);
     voice.warm();
     _hears = voice.heard.listen(_onHeard);
+    _early?.forEach(voice.feed);
+    _early = null;
     final run = _run;
     notifyListeners();
-    final answer = await Speech.record();
+    _started(await (recording ?? Speech.record()), run);
+  }
+
+  void _route(MicRelay relay, ShellSession session, int run) {
+    _relay = relay;
+    _early?.forEach(relay.feed);
+    _early = null;
+    final played = _played = Completer();
+    _spaces = Timer.periodic(_spaceEvery, (_) {
+      if (session.retired) return;
+      onType(session, ' ');
+      _spacesSent++;
+    });
+    _deafTimer = Timer(_listenWithin, () {
+      if (_listened) return;
+      _failure ??= _deaf;
+      done();
+    });
+    _relayLines = relay.lines.listen((line) {
+      if (line == 'heard') _listened = true;
+      if (line == 'done' && !played.isCompleted) played.complete(null);
+    }, onError: (Object _) {});
+    unawaited(
+      relay.exited.then((exit) {
+        if (run != _run || played.isCompleted) return;
+        final failure = _relayFailure(exit);
+        played.complete(failure);
+        if (failure == null) return;
+        _failure ??= failure;
+        done();
+      }),
+    );
+  }
+
+  void _eraseSpaces() {
+    _spaces?.cancel();
+    final session = _session;
+    if (session != null && !session.retired && _spacesSent > 0) {
+      onType(session, '\x7f' * _spacesSent);
+    }
+    _spacesSent = 0;
+  }
+
+  void _started(SpeechStart answer, int run) {
     if (_phase != _Phase.starting || run != _run) {
       if (answer == SpeechStart.listening) unawaited(Speech.discard());
       return;
@@ -230,6 +346,10 @@ class ShellDictation extends ChangeNotifier {
     if (session != null && !session.retired && _typed.isNotEmpty) {
       onType(session, '\x7f' * _typed.runes.length);
     }
+    if (_relay != null && _listened) {
+      _spaces?.cancel();
+      if (session != null && !session.retired) onType(session, '\x1b');
+    }
     if (hearing) {
       unawaited(Speech.discard());
       _voice?.drop();
@@ -238,8 +358,22 @@ class ShellDictation extends ChangeNotifier {
   }
 
   Future<void> _collect() async {
-    final voice = _voice!;
     final run = _run;
+    if (_relay case final relay?) {
+      final recorded = await Speech.finish();
+      relay.end();
+      final failure = await _played!.future.timeout(
+        _playOut,
+        onTimeout: () => _voiceFailed,
+      );
+      if (run != _run) return;
+      _failure ??= !recorded
+          ? _recordingFailed
+          : failure ?? (_listened ? null : _deaf);
+      _finish();
+      return;
+    }
+    final voice = _voice!;
     String? failure;
     if (!await Speech.finish()) {
       failure = _recordingFailed;
@@ -257,14 +391,19 @@ class ShellDictation extends ChangeNotifier {
 
   void _onEvent(SpeechEvent event) {
     if (!hearing) return;
-    if (_phase == _Phase.starting && event is! SpeechLevel) return;
     switch (event) {
       case SpeechLevel(:final level):
         if (_phase != _Phase.listening) return;
         final (latest, before, _) = _levels.value;
         _levels.value = (level, latest, before);
       case SpeechPcm(:final data):
-        _voice?.feed(data);
+        if (_early case final early?) {
+          early.add(data);
+        } else if (_relay case final relay?) {
+          relay.feed(data);
+        } else if (_phase != _Phase.starting) {
+          _voice?.feed(data);
+        }
       case SpeechCut():
         if (_phase == _Phase.listening) done();
     }
@@ -298,18 +437,35 @@ class ShellDictation extends ChangeNotifier {
     final failure = _failure;
     final typed = _typed;
     final session = _session;
+    final listened = _listened;
     _reset();
-    if (typed.isNotEmpty && session != null && !session.retired) {
+    if ((typed.isNotEmpty || listened) && session != null && !session.retired) {
       onLanded(session);
     }
     if (failure != null) {
       _fail(failure);
-    } else if (typed.isEmpty) {
+    } else if (typed.isEmpty && !listened) {
       _fail('NOTHING HEARD');
     }
   }
 
+  void _unroute() {
+    if (_relay != null && !_listened) _eraseSpaces();
+    _spaces?.cancel();
+    _spaces = null;
+    _spacesSent = 0;
+    _deafTimer?.cancel();
+    unawaited(_relayLines?.cancel());
+    _relayLines = null;
+    _relay?.abort();
+    _relay = null;
+    _played = null;
+    _early = null;
+    _listened = false;
+  }
+
   void _fail(String reason) {
+    _unroute();
     _phase = _Phase.failed;
     _latched = false;
     _failure = reason;
@@ -323,6 +479,7 @@ class ShellDictation extends ChangeNotifier {
     _hold?.cancel();
     unawaited(_hears?.cancel());
     _hears = null;
+    _unroute();
     _run++;
     _levels.value = _quiet;
     _phase = _Phase.idle;
@@ -342,6 +499,11 @@ class ShellDictation extends ChangeNotifier {
   void dispose() {
     _clear?.cancel();
     _hold?.cancel();
+    if (_relay != null && _listened) {
+      final session = _session;
+      if (session != null && !session.retired) onType(session, '\x1b');
+    }
+    _unroute();
     unawaited(_events.cancel());
     unawaited(_hears?.cancel());
     if (hearing) {

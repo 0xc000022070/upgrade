@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+mod mic;
 mod owner;
 mod paths;
 mod policy;
@@ -33,6 +34,9 @@ the tabs' packets on a single port until it is stopped.
                 Claude Code's status line: keep its plan windows, then run
                 the command, the status line the user had before, with
                 sh -c; give it as one quoted argument
+  mic         stand the phone's microphone in for this host's while a dictation
+                runs: 16 kHz mono PCM on stdin, ready, heard and done on
+                stdout; only Claude Code's recordings are moved onto it
   --version   print the engine and protocol version as JSON
   --help      print this
 
@@ -101,6 +105,7 @@ fn main() {
             let command = Some(command.as_str()).filter(|command| !command.trim().is_empty());
             std::process::exit(services::agents::statusline(command));
         }
+        Some("mic") => std::process::exit(mic::mic()),
         Some("--help" | "-h") => {
             let _ = std::io::stdout().write_all(USAGE.as_bytes());
             return;

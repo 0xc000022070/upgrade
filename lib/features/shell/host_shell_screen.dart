@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:upgrade/data/pinned_host_key.dart';
 import 'package:upgrade/application/agents/agents.dart';
+import 'package:upgrade/application/claude_voice.dart';
+import 'package:upgrade/platform/voice/mic_relay.dart';
 import 'package:upgrade/application/hosts/host_providers.dart';
 import 'package:upgrade/application/shell/bar_layout.dart';
 import 'package:upgrade/platform/herdr/agent_kind.dart';
@@ -163,7 +165,13 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
       onType: (session, keys) => _store.send(session, utf8.encode(keys)),
       onLanded: _onLanded,
       voice: ref.read(voiceProvider),
+      relay: (session) => _claudeVoice ? _claudeRelay(session) : null,
     )..addListener(_rebuild);
+    ref.listenManual(
+      claudeVoiceProvider,
+      (_, on) => _claudeVoice = on.value ?? false,
+      fireImmediately: true,
+    );
     ref.listenManual(
       voicePackProvider,
       (_, pack) => _dictation.pack = pack,
@@ -233,6 +241,16 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
   late final ClipStore _clips;
 
   late final ShellDictation _dictation;
+
+  var _claudeVoice = false;
+
+  Future<MicRelay?> _claudeRelay(ShellSession session) async {
+    final agent = session.pane == null
+        ? await _store.agentFromHost(session)
+        : await _store.agentFromPane(session);
+    if (agent?.name != 'claude' || !mounted) return null;
+    return ref.read(micRelayOpenerProvider)(session.host);
+  }
 
   final _voiceLanding = GlitchController();
 

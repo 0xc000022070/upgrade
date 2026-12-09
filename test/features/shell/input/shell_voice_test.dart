@@ -11,6 +11,7 @@ import 'package:upgrade/design/components/dot_spinner.dart';
 import 'package:upgrade/design/icons/upgrade_icon.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:upgrade/features/shell/input/shell_voice.dart';
+import 'package:upgrade/platform/voice/mic_relay.dart';
 import 'package:upgrade/platform/voice/speech.dart';
 import 'package:upgrade/platform/voice/voice_pack.dart';
 import 'package:upgrade/platform/channels.dart';
@@ -56,6 +57,29 @@ class _Voice implements Transcriber {
 
   @override
   void drop() => dropped++;
+}
+
+class _Relay implements MicRelay {
+  final said = StreamController<String>(sync: true);
+  late final exit = Completer<(int?, String)>();
+  var fed = 0;
+  var ended = false;
+  var aborted = false;
+
+  @override
+  Stream<String> get lines => said.stream;
+
+  @override
+  void feed(Uint8List pcm) => fed += pcm.length;
+
+  @override
+  void end() => ended = true;
+
+  @override
+  void abort() => aborted = true;
+
+  @override
+  Future<(int?, String)> get exited => exit.future;
 }
 
 Uint8List _pcm(int value) =>
@@ -106,6 +130,7 @@ void main() {
     late bool recorded;
     late _Voice voice;
     Transcriber? pack;
+    Future<MicRelay?>? Function(ShellSession session)? route;
     ShellDictation? built;
 
     // Built on first use, inside the test's fake time: the subscription keeps the zone
@@ -114,6 +139,7 @@ void main() {
       onType: (session, keys) => typed.add((session, keys)),
       onLanded: landed.add,
       voice: () => pack,
+      relay: (session) => route?.call(session),
       events: events.stream,
     );
 
@@ -135,6 +161,7 @@ void main() {
       landed = [];
       recorded = true;
       pack = voice = _Voice();
+      route = null;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_speech, (call) async {
             calls.add(call.method);
@@ -182,6 +209,97 @@ void main() {
       expect(dictation().hearing, isFalse);
       expect(landed.single, same(session));
       expect(prompt(), 'list the files. Then');
+    });
+
+    group('in a Claude Code tab', () {
+      late _Relay relay;
+
+      setUp(() {
+        relay = _Relay();
+        route = (_) async => relay;
+      });
+
+      testWidgets('a hold holds Space while Claude Code hears the phone', (
+        tester,
+      ) async {
+        final session = _session();
+        unawaited(dictation().press(session));
+        await tester.pump();
+        expect(voice.warmed, 0);
+        events.add(SpeechPcm(_pcm(4000)));
+        expect(relay.fed, 3200);
+        relay.said.add('heard');
+        await tester.pump(voiceHold);
+        final held = typed.length;
+        expect(held, greaterThan(10));
+        expect(typed.every((t) => t.$2 == ' '), isTrue);
+        dictation().lift();
+        await tester.pump();
+        expect(calls, ['record', 'finish']);
+        expect(relay.ended, isTrue);
+        expect(dictation().finishing, isTrue);
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(typed.length, greaterThan(held));
+        relay.said.add('done');
+        await tester.pump();
+        expect(landed.single, same(session));
+        expect(dictation().failed, isFalse);
+        final released = typed.length;
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(typed.length, released);
+      });
+
+      testWidgets('Claude Code that never records gets its spaces erased', (
+        tester,
+      ) async {
+        unawaited(dictation().press(_session()));
+        await tester.pump(const Duration(seconds: 3));
+        expect(dictation().finishing, isTrue);
+        relay.said.add('done');
+        await tester.pump();
+        expect(dictation().failure, 'CLAUDE DID NOT LISTEN');
+        expect(dictation().advice, 'TURN ON VOICE IN CLAUDE CODE');
+        expect(prompt(), isEmpty);
+        expect(landed, isEmpty);
+        expect(relay.aborted, isTrue);
+        await tester.pump(const Duration(seconds: 5));
+      });
+
+      testWidgets('a host with no sound server says what it needs', (
+        tester,
+      ) async {
+        unawaited(dictation().press(_session()));
+        await tester.pump();
+        relay.exit.complete((3, ''));
+        await tester.pump();
+        await tester.pump();
+        expect(dictation().failure, 'NO HOST AUDIO');
+        await tester.pump(const Duration(seconds: 5));
+      });
+
+      testWidgets('the drag presses Escape once Claude Code records', (
+        tester,
+      ) async {
+        unawaited(dictation().press(_session()));
+        await tester.pump();
+        relay.said.add('heard');
+        await tester.pump(const Duration(milliseconds: 100));
+        dictation().cancel();
+        expect(typed.last.$2, '\x1b');
+        expect(relay.aborted, isTrue);
+        expect(dictation().hearing, isFalse);
+      });
+
+      testWidgets('any other program in the tab is heard by the pack', (
+        tester,
+      ) async {
+        route = (_) async => null;
+        unawaited(dictation().press(_session()));
+        await tester.pump();
+        expect(voice.warmed, 1);
+        expect(typed, isEmpty);
+        dictation().cancel();
+      });
     });
 
     testWidgets('a short tap latches until the next tap', (tester) async {

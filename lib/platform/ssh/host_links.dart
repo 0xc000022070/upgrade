@@ -49,7 +49,8 @@ enum HostUse {
   deviceDock('device dock'),
   browser('browser'),
   awsCost('aws cost'),
-  pass('pass');
+  pass('pass'),
+  voice('voice');
 
   const HostUse(this.label);
 
@@ -72,7 +73,8 @@ enum HostUse {
     devices ||
     files ||
     awsCost ||
-    pass => HostLane.control,
+    pass ||
+    voice => HostLane.control,
   };
 
   bool get yields => this != tab && this != ownTab;
@@ -80,7 +82,14 @@ enum HostUse {
   bool get alone => this == ownTab;
 
   bool get wakes => switch (this) {
-    tab || ownTab || send || alertAction || files || awsCost || pass => true,
+    tab ||
+    ownTab ||
+    send ||
+    alertAction ||
+    files ||
+    awsCost ||
+    pass ||
+    voice => true,
     herdrPoll ||
     launchScan ||
     pathScan ||
