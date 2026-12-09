@@ -18,6 +18,11 @@ const SCAN: Duration = Duration::from_millis(100);
 const BACKLOG: usize = 16_000 * 2 * 10;
 const TAIL: Duration = Duration::from_millis(300);
 
+/// Past this much backlog the relay skips quiet frames: the sound server plays the pipe in
+/// real time, so audio queued while Claude Code was starting would otherwise lag every word.
+const BEHIND: usize = FRAME * 10;
+const QUIET: i16 = 800;
+
 /// How long a stream moved back stays open, so the server records the move: long enough
 /// for that, short enough that the host's microphone adds no word.
 const SETTLE: Duration = Duration::from_millis(150);
@@ -159,8 +164,28 @@ fn pace(backlog: &mut VecDeque<u8>, ended: bool, pipe: &mut std::fs::File) -> bo
     if take == 0 || backlog.len() < take {
         return true;
     }
+    skip_quiet(backlog);
+    let take = take.min(backlog.len());
+    if take == 0 {
+        return true;
+    }
     let frame: Vec<u8> = backlog.drain(..take).collect();
     pipe.write_all(&frame).is_ok()
+}
+
+fn skip_quiet(backlog: &mut VecDeque<u8>) {
+    while backlog.len() > BEHIND && quiet(backlog.range(..FRAME)) {
+        backlog.drain(..FRAME);
+    }
+}
+
+fn quiet<'a>(frame: impl Iterator<Item = &'a u8>) -> bool {
+    let bytes: Vec<u8> = frame.copied().collect();
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .all(|pair| i16::from_le_bytes(*pair).saturating_abs() < QUIET)
 }
 
 fn scan(ours: Option<u32>, moved: &mut HashSet<u32>) -> bool {
@@ -427,6 +452,23 @@ Source Output #3601
             parent,
             names: names.iter().map(|name| (*name).to_owned()).collect(),
         })
+    }
+
+    #[test]
+    fn a_relay_behind_skips_quiet_frames_and_keeps_speech() {
+        let loud: Vec<u8> = std::iter::repeat_n(4000i16.to_le_bytes(), FRAME / 2)
+            .flatten()
+            .collect();
+        let mut backlog: VecDeque<u8> = std::iter::repeat_n(0u8, BEHIND * 2).collect();
+        backlog.extend(&loud);
+        skip_quiet(&mut backlog);
+        assert_eq!(backlog.len(), BEHIND);
+        let mut short: VecDeque<u8> = std::iter::repeat_n(0u8, FRAME * 3).collect();
+        skip_quiet(&mut short);
+        assert_eq!(short.len(), FRAME * 3);
+        let mut speech: VecDeque<u8> = loud.iter().copied().cycle().take(BEHIND * 2).collect();
+        skip_quiet(&mut speech);
+        assert_eq!(speech.len(), BEHIND * 2);
     }
 
     #[test]
