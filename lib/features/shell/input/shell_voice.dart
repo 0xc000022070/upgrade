@@ -157,6 +157,9 @@ class ShellDictation extends ChangeNotifier {
 
   bool get failed => _phase == _Phase.failed;
 
+  bool get claudeHears =>
+      _relay != null && _listened && _phase == _Phase.listening;
+
   String get heard => appendWords(_settled.join(' '), _partial.trim());
 
   String? get failure => _failure;
@@ -257,7 +260,10 @@ class ShellDictation extends ChangeNotifier {
       done();
     });
     _relayLines = relay.lines.listen((line) {
-      if (line == 'heard') _listened = true;
+      if (line == 'heard' && !_listened) {
+        _listened = true;
+        notifyListeners();
+      }
       if (line == 'done' && !played.isCompleted) played.complete(null);
     }, onError: (Object _) {});
     unawaited(
@@ -439,13 +445,13 @@ class ShellDictation extends ChangeNotifier {
     final session = _session;
     final listened = _listened;
     _reset();
-    if ((typed.isNotEmpty || listened) && session != null && !session.retired) {
-      onLanded(session);
-    }
     if (failure != null) {
       _fail(failure);
     } else if (typed.isEmpty && !listened) {
       _fail('NOTHING HEARD');
+    }
+    if ((typed.isNotEmpty || listened) && session != null && !session.retired) {
+      onLanded(session);
     }
   }
 

@@ -258,6 +258,7 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
   ShellSession? _voiceSendSuggestion;
   Timer? _voiceSendSuggestionTimer;
   final _checkingTypedSend = <ShellSession>{};
+  ShellSession? _sendOnLanding;
 
   var _searching = false;
 
@@ -281,7 +282,11 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
 
   void _onLanded(ShellSession session) {
     _voiceLanding.fire();
-    if (session.state is ShellLive) _suggestVoiceSend(session);
+    final send = _sendOnLanding == session;
+    _sendOnLanding = null;
+    if (session.state is! ShellLive || _dictation.failed) return;
+    if (!send) return _suggestVoiceSend(session);
+    _store.send(session, Uint8List.fromList(const [0x0d]));
   }
 
   void _suggestVoiceSend(ShellSession session) {
@@ -321,7 +326,13 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
   }
 
   Future<void> _onSendSuggestion(ShellSession session) async {
-    if (_dictation.hearing || session.state is! ShellLive) return;
+    if (_dictation.hearing) {
+      if (!_dictation.claudeHears || _dictation.session != session) return;
+      _sendOnLanding = session;
+      _dictation.done();
+      return;
+    }
+    if (session.state is! ShellLive) return;
     final typed = _typedAgent(session);
     if (typed != null) {
       if (!_checkingTypedSend.add(session)) return;
@@ -1061,16 +1072,21 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                       onAttach: () => showAttachSheet(context, session: active),
                       dictation: _dictation,
                       voiceLanding: _voiceLanding,
-                      onVoicePress: () => unawaited(_dictation.press(active)),
+                      onVoicePress: () {
+                        if (!_dictation.hearing) _sendOnLanding = null;
+                        unawaited(_dictation.press(active));
+                      },
                       onVoiceLift: _dictation.lift,
                       onVoiceDrop: _dictation.cancel,
                       onSend:
-                          !_dictation.hearing &&
-                              active.state is ShellLive &&
-                              !_checkingTypedSend.contains(active) &&
-                              ((_voiceSendSuggestion == active &&
-                                      active.voiceSendSuggested) ||
-                                  _typedAgent(active) != null)
+                          (_dictation.claudeHears &&
+                                  _dictation.session == active) ||
+                              !_dictation.hearing &&
+                                  active.state is ShellLive &&
+                                  !_checkingTypedSend.contains(active) &&
+                                  ((_voiceSendSuggestion == active &&
+                                          active.voiceSendSuggested) ||
+                                      _typedAgent(active) != null)
                           ? () => unawaited(_onSendSuggestion(active))
                           : null,
                     ),

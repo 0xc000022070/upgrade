@@ -228,8 +228,10 @@ void main() {
         expect(voice.warmed, 0);
         events.add(SpeechPcm(_pcm(4000)));
         expect(relay.fed, 3200);
+        expect(dictation().claudeHears, isFalse);
         relay.said.add('heard');
         await tester.pump(voiceHold);
+        expect(dictation().claudeHears, isTrue);
         final held = typed.length;
         expect(held, greaterThan(10));
         expect(typed.every((t) => t.$2 == ' '), isTrue);
@@ -238,6 +240,7 @@ void main() {
         expect(calls, ['record', 'finish']);
         expect(relay.ended, isTrue);
         expect(dictation().finishing, isTrue);
+        expect(dictation().claudeHears, isFalse);
         await tester.pump(const Duration(milliseconds: 90));
         expect(typed.length, greaterThan(held));
         relay.said.add('done');
