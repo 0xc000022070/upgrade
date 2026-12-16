@@ -96,7 +96,7 @@ _crate-gate dir:
     cargo test --manifest-path {{dir}}/Cargo.toml
 
 [group('dev')]
-pub-build: (pub "dart_mosh") (pub "dartssh2") (pub "flterm") (pub "pointycastle") _libghostty
+pub-build: (pub "dart_mosh") (pub "dartssh2") (pub "flterm") (pub "pointycastle") _libghostty _prune-flutter-build
 
 [group('agents')]
 gen:
@@ -160,3 +160,6 @@ _libghostty:
     # The hook keeps any libghostty.so already in its output directory, which is
     # keyed by target and not by ghostty.version, so a new pin would load the old lib.
     rm -rf .dart_tool/hooks_runner/shared/libghostty
+
+_prune-flutter-build:
+    if test -d .dart_tool/flutter_build; then find .dart_tool/flutter_build -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +; fi
