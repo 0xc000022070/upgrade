@@ -16,6 +16,7 @@ import 'package:upgrade/design/icons/upgrade_icon.dart';
 import 'package:upgrade/design/icons/upgrade_icons.dart';
 import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
+import 'package:upgrade/features/photos/photo_capture.dart';
 import 'package:upgrade/features/photos/photo_review.dart';
 import 'package:upgrade/features/shell/input/clip_paste.dart';
 import 'package:upgrade/features/shell/input/photo_attach.dart';
@@ -31,10 +32,27 @@ const attachSheetLinger = Duration(milliseconds: 700);
 /// wait for that read.
 const attachGap = Duration(milliseconds: 300);
 
-typedef PhotoPicker = Future<List<Uint8List>> Function(BuildContext context);
+typedef PhotoPicker = Future<List<Uint8List>> Function(
+  BuildContext context,
+  PhotoProgress preparing,
+);
 
-Future<List<Uint8List>> _pickAndReview(BuildContext context) =>
-    pickPhotos((paths) => reviewPhotos(context, paths, verb: 'SEND'));
+Future<List<Uint8List>> _pickAndReview(
+  BuildContext context,
+  PhotoProgress preparing,
+) => pickPhotos(
+  (paths) => reviewPhotos(context, paths, verb: 'SEND'),
+  preparing,
+);
+
+Future<List<Uint8List>> _takeAndReview(
+  BuildContext context,
+  PhotoProgress preparing,
+) => pickPhotos(
+  (paths) => reviewPhotos(context, paths, verb: 'SEND'),
+  preparing,
+  from: () => capturePhotos(context),
+);
 
 typedef FilePicker = Future<List<SharedFile>> Function();
 
@@ -42,23 +60,30 @@ Future<void> showAttachSheet(
   BuildContext context, {
   required ShellSession session,
   PhotoPicker pick = _pickAndReview,
+  PhotoPicker take = _takeAndReview,
   FilePicker? pickFiles,
 }) => showPanelSheet<void>(
   context,
   title: 'ATTACH',
-  builder: (_) =>
-      _AttachSheet(session: session, pick: pick, pickFiles: pickFiles),
+  builder: (_) => _AttachSheet(
+    session: session,
+    pick: pick,
+    take: take,
+    pickFiles: pickFiles,
+  ),
 );
 
 class _AttachSheet extends ConsumerStatefulWidget {
   const _AttachSheet({
     required this.session,
     required this.pick,
+    required this.take,
     this.pickFiles,
   });
 
   final ShellSession session;
   final PhotoPicker pick;
+  final PhotoPicker take;
   final FilePicker? pickFiles;
 
   @override
@@ -89,11 +114,15 @@ class _AttachSheetState extends ConsumerState<_AttachSheet> {
     await _finish(result);
   }
 
-  Future<void> _attachPhotos(UserIntent intent) => _attach(
+  Future<void> _attachPhotos(
+    UserIntent intent,
+    String source,
+    PhotoPicker pick,
+  ) => _attach(
     intent,
-    'PHOTOS',
+    source,
     () async => [
-      for (final photo in await widget.pick(context))
+      for (final photo in await pick(context, _preparing))
         (
           file: (
             fileName: freshPngName(),
@@ -105,9 +134,13 @@ class _AttachSheetState extends ConsumerState<_AttachSheet> {
     ],
   );
 
+  void _preparing(int index, int count) {
+    if (mounted) setState(() => _status = 'PREPARING ${index + 1} OF $count');
+  }
+
   Future<void> _attachFiles(UserIntent intent) => _attach(
     intent,
-    'PHONE',
+    'FILES',
     () async => [
       for (final picked
           in await (widget.pickFiles ?? ref.read(phoneFilesProvider).pick)())
@@ -129,7 +162,11 @@ class _AttachSheetState extends ConsumerState<_AttachSheet> {
   ) async {
     if (_busy) return;
     final action = UserAction(intent);
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _status = 'READING $source';
+      _queue = const [];
+    });
     final List<({PasteFile file, QueuedFile queued})> picked;
     try {
       picked = await pick();
@@ -143,7 +180,12 @@ class _AttachSheetState extends ConsumerState<_AttachSheet> {
       return;
     }
     if (picked.isEmpty) {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _status = null;
+        });
+      }
       return;
     }
     if (!mounted) return;
@@ -232,14 +274,24 @@ class _AttachSheetState extends ConsumerState<_AttachSheet> {
           ),
           children: [
             if (_help) ...[const _AttachHelp(), const SheetRule()],
-            Row(
+            Wrap(
+              spacing: Spacing.md,
+              runSpacing: Spacing.md,
               children: [
                 ActionBlock(
                   key: const ValueKey('attach-photos'),
                   label: 'PHOTOS',
-                  onTap: UserIntent.onGesture(_attachPhotos),
+                  onTap: UserIntent.onGesture(
+                    (intent) => _attachPhotos(intent, 'PHOTOS', widget.pick),
+                  ),
                 ),
-                const SizedBox(width: Spacing.md),
+                ActionBlock(
+                  key: const ValueKey('attach-camera'),
+                  label: 'CAMERA',
+                  onTap: UserIntent.onGesture(
+                    (intent) => _attachPhotos(intent, 'CAMERA', widget.take),
+                  ),
+                ),
                 ActionBlock(
                   key: const ValueKey('attach-phone'),
                   label: 'PHONE',
@@ -316,6 +368,8 @@ class _AttachHelp extends StatelessWidget {
         'uploaded to the host, three at a time and the lightest first, put on '
         'the host clipboard and pasted with Ctrl+V as it lands. A host with no '
         'clipboard tool gets the file path typed at the cursor instead.',
+    'CAMERA takes photos here, as many as you like, and DONE sends them the '
+        'same way, review first.',
     'PHONE picks any file off the phone. A PNG goes in like a photo; '
         'anything else lands under /tmp/upgrade and its path is typed at the '
         'cursor.',

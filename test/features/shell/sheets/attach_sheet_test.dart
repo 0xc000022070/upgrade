@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,8 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:upgrade/application/drops/clips.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/design/colors.dart';
+import 'package:upgrade/design/components/dot_spinner.dart';
 import 'package:upgrade/design/components/panel.dart';
 import 'package:upgrade/features/screen/screen_preview.dart';
+import 'package:upgrade/features/shell/input/photo_attach.dart';
 import 'package:upgrade/features/shell/sheets/attach_sheet.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:upgrade/platform/shell/remote_shell.dart';
@@ -55,6 +58,7 @@ void main() {
   Future<void> openSheet(
     WidgetTester tester, {
     PhotoPicker pick = _none,
+    PhotoPicker take = _none,
   }) async {
     final session = sessions.open(intent: testIntent(), _oak)!;
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -69,8 +73,12 @@ void main() {
           theme: testTheme,
           home: Builder(
             builder: (context) => GestureDetector(
-              onTap: () =>
-                  showAttachSheet(context, session: session, pick: pick),
+              onTap: () => showAttachSheet(
+                context,
+                session: session,
+                pick: pick,
+                take: take,
+              ),
               child: const Center(child: Text('OPEN')),
             ),
           ),
@@ -179,6 +187,50 @@ void main() {
     expect(clips.count, 0);
   });
 
+  testWidgets('the wait for photos is named until they come or are cancelled', (
+    tester,
+  ) async {
+    final picked = Completer<List<Uint8List>>();
+    late PhotoProgress preparing;
+    await openSheet(
+      tester,
+      pick: (_, progress) {
+        preparing = progress;
+        return picked.future;
+      },
+    );
+
+    await tester.tap(photos);
+    await tester.pump();
+    expect(find.text('READING PHOTOS'), findsOneWidget);
+    expect(find.byType(DotSpinner), findsOneWidget);
+
+    preparing(1, 3);
+    await tester.pump();
+    expect(find.text('PREPARING 2 OF 3'), findsOneWidget);
+
+    picked.complete(const []);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('attach-status')), findsNothing);
+    expect(find.byType(DotSpinner), findsNothing);
+  });
+
+  testWidgets('CAMERA attaches the photos taken', (tester) async {
+    final shot = encodePng(
+      PreviewFrame(width: 2, height: 2, rgb: Uint8List(2 * 2 * 3)),
+    );
+    await openSheet(tester, take: (_, _) async => [shot]);
+
+    await tester.tap(find.byKey(const ValueKey('attach-camera')));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(find.byKey(const ValueKey('attach-queued-0')), findsOneWidget);
+    expect(find.text('UP 0 · QUEUED 0 · LANDED 1'), findsOneWidget);
+    await tester.pumpAndSettle(attachSheetLinger);
+  });
+
   testWidgets('a run draws a row per photo, lightest first, to its end', (
     tester,
   ) async {
@@ -187,7 +239,7 @@ void main() {
     );
     final heavy = png(16);
     final light = png(2);
-    await openSheet(tester, pick: (_) async => [heavy, light]);
+    await openSheet(tester, pick: (_, _) async => [heavy, light]);
 
     await tester.tap(photos);
     for (var i = 0; i < 20; i++) {
@@ -215,4 +267,4 @@ void main() {
   });
 }
 
-Future<List<Uint8List>> _none(BuildContext _) async => [];
+Future<List<Uint8List>> _none(BuildContext _, PhotoProgress _) async => [];

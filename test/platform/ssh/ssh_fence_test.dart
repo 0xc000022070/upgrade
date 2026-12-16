@@ -1024,7 +1024,7 @@ void main() {
           'lib/features/hosts/host_rows.dart': 3,
           'lib/features/hosts/hosts_screen.dart': 2,
           'lib/features/settings/host_form_screen.dart': 1,
-          'lib/features/shell/sheets/attach_sheet.dart': 3,
+          'lib/features/shell/sheets/attach_sheet.dart': 4,
           _shellScreen: 3,
           'lib/features/shell/sheets/pin_sheet.dart': 2,
           'lib/features/shell/sheets/launch_picker_sheet.dart': 5,

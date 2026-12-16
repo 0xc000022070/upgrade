@@ -5,12 +5,21 @@ import 'dart:ui' as ui;
 import 'package:upgrade/application/drops/clips.dart';
 import 'package:upgrade/application/files/photo_cut.dart';
 import 'package:upgrade/application/files/photo_pick.dart';
+import 'package:upgrade/platform/files/photo_picker.dart';
+
+typedef PhotoProgress = void Function(int index, int count);
 
 /// The picker's own resize is used on the way in; what comes back is then made a PNG
 /// here, because that is the one type the clipboard readers on the host ask for.
-Future<List<Uint8List>> pickPhotos(PhotoReview review) async {
+Future<List<Uint8List>> pickPhotos(
+  PhotoReview review,
+  PhotoProgress preparing, {
+  Future<List<String>> Function() from = pickPhotoPaths,
+}) async {
   final photos = <Uint8List>[];
-  for (final photo in await pickReviewed(review)) {
+  final reviewed = await pickReviewed(review, from: from);
+  for (final (i, photo) in reviewed.indexed) {
+    preparing(i, reviewed.length);
     final bytes = await File(photo.path).readAsBytes();
     final cut = untouched(photo)
         ? null
