@@ -651,9 +651,9 @@ void main() {
   });
 
   group('a host change watch', () {
-    test(
-      'sends a listing once, then a beat, and ends with its stdin',
-      () async {
+    for (final watched in [false, true]) {
+      test('sends a listing once, then a beat, and ends with its stdin, '
+          'directory watched: $watched', () async {
         final dir = await Directory.systemTemp.createTemp('upgrade-watch');
         addTearDown(() => dir.delete(recursive: true));
         final file = File('${dir.path}/listing')..writeAsStringSync('a\nb');
@@ -661,6 +661,7 @@ void main() {
           'cat ${file.path}',
           const Duration(seconds: 1),
           beat: const Duration(seconds: 2),
+          directory: watched ? dir.path : null,
         );
         final process = await Process.start('sh', ['-c', command]);
         final lines = <String>[];
@@ -691,8 +692,8 @@ void main() {
           await process.exitCode.timeout(const Duration(seconds: 3)),
           isNonZero,
         );
-      },
-    );
+      });
+    }
 
     test('frames listings and drops the beats', () async {
       final stdout = StreamController<List<int>>();

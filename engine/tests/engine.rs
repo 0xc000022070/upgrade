@@ -2223,3 +2223,42 @@ fn a_cancelled_status_line_takes_the_chained_command_with_it() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn changes_answers_a_directory_moving_and_ends_with_its_stdin() {
+    use std::io::{BufRead, BufReader};
+    let sandbox = Sandbox::new("changes");
+    let dir = sandbox.work().join("later");
+    let mut child = Command::new(BINARY)
+        .args(["changes", "1"])
+        .arg(&dir)
+        .arg(format!("ls {}", dir.display()))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut next = || lines.next().unwrap().unwrap();
+
+    assert_eq!([next(), next(), next()], ["", ".", "~"]);
+
+    fs::create_dir(&dir).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    fs::write(dir.join("asked"), "x").unwrap();
+    let mut line = next();
+    while line == "~" {
+        line = next();
+    }
+    assert_eq!([line, next()], ["asked", "."]);
+
+    fs::remove_file(dir.join("asked")).unwrap();
+    let mut line = next();
+    while line == "~" {
+        line = next();
+    }
+    assert_eq!([line, next()], ["", "."]);
+
+    drop(child.stdin.take());
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+}

@@ -828,12 +828,12 @@ class HerdrSession {
   }
 
   Stream<String> pinRequestChanges() =>
-      _changes(pinentryOpenCommand(), pinWatchStep);
+      _changes(pinentryOpenCommand(), pinWatchStep, pinentryGateDirectory);
 
   Stream<String> rosterChanges() =>
       _changes(HerdrCommands.sessions(), rosterWatchStep);
 
-  Stream<String> _changes(String command, Duration step) {
+  Stream<String> _changes(String command, Duration step, [String? directory]) {
     final out = StreamController<String>();
     SSHSession? channel;
     StreamSubscription<String>? frames;
@@ -841,7 +841,9 @@ class HerdrSession {
     out
       ..onListen = () async {
         try {
-          channel = await _exec(hostChangesCommand(command, step));
+          channel = await _exec(
+            hostChangesCommand(command, step, directory: directory),
+          );
         } catch (error, stack) {
           out.addError(error, stack);
           await out.close();
@@ -1409,8 +1411,11 @@ String hostChangesCommand(
   String command,
   Duration step, {
   Duration beat = hostChangesBeatEvery,
+  String? directory,
 }) => underSh(
-  'exec 2>/dev/null 3<&0; (cat <&3 >/dev/null; kill \$\$) & '
+  'exec 2>/dev/null; '
+  '${directory == null ? '' : 'upgraded changes ${beat.inSeconds} "$directory" ${shellQuote(command)} && exit 1; '}'
+  'exec 3<&0; (cat <&3 >/dev/null; kill \$\$) & '
   'sent=; last=; quiet=0; while :; do now=\$($command); '
   'if [ -z "\$sent" ] || [ "\$now" != "\$last" ]; then '
   'sent=1; last=\$now; quiet=0; printf "%s\\n$hostChangesEnd\\n" "\$now"; '

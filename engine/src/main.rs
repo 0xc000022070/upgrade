@@ -1,6 +1,8 @@
 #![deny(unsafe_code)]
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod changes;
 mod mic;
 mod owner;
 mod paths;
@@ -37,6 +39,11 @@ the tabs' packets on a single port until it is stopped.
   mic         stand the phone's microphone in for this host's while a dictation
                 runs: 16 kHz mono PCM on stdin, ready, heard and done on
                 stdout; only Claude Code's recordings are moved onto it
+  changes <seconds> <directory> <command>
+                print what the command prints, then a line holding only a
+                dot, now and whenever a change in the directory alters it;
+                a ~ after that many seconds of nothing. It ends with stdin.
+                Linux only
   --version   print the engine and protocol version as JSON
   --help      print this
 
@@ -106,6 +113,8 @@ fn main() {
             std::process::exit(services::agents::statusline(command));
         }
         Some("mic") => std::process::exit(mic::mic()),
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        Some("changes") => std::process::exit(changes::changes(&args[1..])),
         Some("--help" | "-h") => {
             let _ = std::io::stdout().write_all(USAGE.as_bytes());
             return;
