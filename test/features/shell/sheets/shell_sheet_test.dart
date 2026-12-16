@@ -85,10 +85,11 @@ void main() {
     await open(tester);
 
     expect(find.text('PINE'), findsOneWidget);
-    expect(find.text('OPEN'), findsOneWidget);
+    expect(find.text('OPEN'), findsNothing);
+    expect(find.text('OPEN', skipOffstage: false), findsOneWidget);
     final route = ModalRoute.of(tester.element(header));
     expect(route, isA<ShellSheetRoute>());
-    expect(route!.opaque, isFalse);
+    expect(route!.opaque, isTrue);
     expect(tester.getTopLeft(sheet).dy, _statusBar);
     expect(tester.getBottomLeft(sheet).dy, _height);
 

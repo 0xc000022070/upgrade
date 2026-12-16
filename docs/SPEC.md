@@ -1275,7 +1275,7 @@ Sessions outlive the route. A store per host keeps every session, its connection
 
 ### The shell is a sheet over the screen it was opened from
 
-It is presented as a modal sheet over the surface that opened it — the MACHINES tab, a host panel, a workspace, an agent row — and not as a page in front of it. The screen beneath stays in the tree under a `0x99000000` wash, lighter than a panel sheet's, so the tab still reads as the tab.
+It is presented as a modal sheet over the surface that opened it — the MACHINES tab, a host panel, a workspace, an agent row — and not as a page in front of it. The screen beneath stays in the tree under a `0x99000000` wash, lighter than a panel sheet's, so the tab still reads as the tab while the sheet rises, falls or follows a drag. **Once the sheet rests, the screen beneath is not drawn**: the sheet covers all of it but the status bar strip, and redrawing a screen nobody sees on every echo cost each keystroke a frame and more. Up there the strip is the wash over black.
 
 **The sheet stands flush under the status bar**, its foot at the screen's, so the terminal keeps every row a full page had. In place of a band or a shoulder, one rule on the sheet's own top edge — 36 × 2 px, centred, `textDisabled`, 5 px under the edge, drawn over the header's ground, with the hairline `borderNormal` along the edge itself. That rule is the only thing that says sheet, and it says it inside the row the header already holds, so it costs no rows either. It takes no touches: the header under it is what the finger grabs.
 

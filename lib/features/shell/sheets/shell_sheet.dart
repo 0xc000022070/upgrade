@@ -143,6 +143,9 @@ class ShellSheetRoute extends DragSheetRoute<void> with KeepsScreensEdge {
   final bool openNew;
 
   @override
+  bool get opaque => true;
+
+  @override
   Key get frameKey => const ValueKey('shell-sheet');
 
   @override
