@@ -1,8 +1,12 @@
+use nix::errno::Errno;
 use nix::sys::signal::{SigSet, Signal};
+use nix::sys::socket::{recv, MsgFlags};
 use nix::sys::stat::Mode;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -89,33 +93,57 @@ fn relay(mut pipe: std::fs::File) -> i32 {
 
     let ours = source_index();
     let mut moved = HashSet::new();
+    let mut kennels = Kennels::default();
     let mut backlog = VecDeque::new();
     let mut ended = false;
+    let mut heard = false;
     let mut next_scan = Instant::now();
     let mut next_tick = Instant::now();
     loop {
         drain(&input, &mut backlog, &mut ended);
         if Instant::now() >= next_scan {
             next_scan += SCAN;
-            if scan(ours, &mut moved) {
-                say("heard");
-            }
+            scan(ours, &mut moved);
+            kennels.scan();
         }
-        if !moved.is_empty() && !pace(&mut backlog, ended, &mut pipe) {
+        kennels.poll();
+        let listening = !moved.is_empty() || kennels.listening();
+        if listening && !heard {
+            heard = true;
+            say("heard");
+        }
+        let frame = listening.then(|| pace(&mut backlog, ended)).flatten();
+        if !feed(frame, !moved.is_empty(), &mut pipe, &mut kennels) {
             break;
         }
-        if ended && (backlog.is_empty() || moved.is_empty()) {
+        if ended && (backlog.is_empty() || !listening) {
             break;
         }
         next_tick += TICK;
         std::thread::sleep(next_tick.saturating_duration_since(Instant::now()));
     }
-    if !moved.is_empty() {
+    if !moved.is_empty() || kennels.listening() {
         std::thread::sleep(TAIL);
     }
     restore(&moved);
     say("done");
     0
+}
+
+fn feed(
+    frame: Option<Vec<u8>>,
+    host: bool,
+    pipe: &mut std::fs::File,
+    kennels: &mut Kennels,
+) -> bool {
+    let Some(frame) = frame else {
+        return true;
+    };
+    if host && pipe.write_all(&frame).is_err() {
+        return false;
+    }
+    kennels.feed(&frame);
+    true
 }
 
 fn spawn_input() -> mpsc::Receiver<Input> {
@@ -155,22 +183,18 @@ fn drain(input: &mpsc::Receiver<Input>, backlog: &mut VecDeque<u8>, ended: &mut 
     backlog.drain(..excess);
 }
 
-fn pace(backlog: &mut VecDeque<u8>, ended: bool, pipe: &mut std::fs::File) -> bool {
+fn pace(backlog: &mut VecDeque<u8>, ended: bool) -> Option<Vec<u8>> {
     let take = if ended {
         backlog.len().min(FRAME)
     } else {
         FRAME
     };
     if take == 0 || backlog.len() < take {
-        return true;
+        return None;
     }
     skip_quiet(backlog);
     let take = take.min(backlog.len());
-    if take == 0 {
-        return true;
-    }
-    let frame: Vec<u8> = backlog.drain(..take).collect();
-    pipe.write_all(&frame).is_ok()
+    (take > 0).then(|| backlog.drain(..take).collect())
 }
 
 fn skip_quiet(backlog: &mut VecDeque<u8>) {
@@ -188,8 +212,7 @@ fn quiet<'a>(frame: impl Iterator<Item = &'a u8>) -> bool {
         .all(|pair| i16::from_le_bytes(*pair).saturating_abs() < QUIET)
 }
 
-fn scan(ours: Option<u32>, moved: &mut HashSet<u32>) -> bool {
-    let first = moved.is_empty();
+fn scan(ours: Option<u32>, moved: &mut HashSet<u32>) {
     let found = captures();
     let clients = client_blocks(&found);
     for capture in found {
@@ -206,7 +229,70 @@ fn scan(ours: Option<u32>, moved: &mut HashSet<u32>) -> bool {
             moved.insert(capture.id);
         }
     }
-    first && !moved.is_empty()
+}
+
+/// A kennel box records from $XDG_RUNTIME_DIR/kennel/<box>.mic: kennel sends b'1' while the
+/// box records, b'0' when it stops, and plays the 16 kHz mono s16le it gets meanwhile.
+struct Kennel {
+    stream: UnixStream,
+    listening: bool,
+}
+
+impl Kennel {
+    fn poll(&mut self) -> bool {
+        let mut state = [0u8; 16];
+        loop {
+            match recv(self.stream.as_raw_fd(), &mut state, MsgFlags::MSG_DONTWAIT) {
+                Ok(0) => return false,
+                Ok(read) => self.listening = state[..read].last() == Some(&b'1'),
+                Err(Errno::EAGAIN) => return true,
+                Err(Errno::EINTR) => continue,
+                Err(_) => return false,
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Kennels(HashMap<PathBuf, Kennel>);
+
+impl Kennels {
+    fn scan(&mut self) {
+        let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(PathBuf::from(dir).join("kennel")) else {
+            return;
+        };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path.extension().is_none_or(|ext| ext != "mic") || self.0.contains_key(&path) {
+                continue;
+            }
+            if let Ok(stream) = UnixStream::connect(&path) {
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                self.0.insert(
+                    path,
+                    Kennel {
+                        stream,
+                        listening: false,
+                    },
+                );
+            }
+        }
+    }
+
+    fn poll(&mut self) {
+        self.0.retain(|_, kennel| kennel.poll());
+    }
+
+    fn listening(&self) -> bool {
+        self.0.values().any(|kennel| kennel.listening)
+    }
+
+    fn feed(&mut self, frame: &[u8]) {
+        self.0
+            .retain(|_, kennel| !kennel.listening || kennel.stream.write_all(frame).is_ok());
+    }
 }
 
 fn client_blocks(found: &[Capture]) -> Vec<Capture> {
@@ -469,6 +555,33 @@ Source Output #3601
         let mut speech: VecDeque<u8> = loud.iter().copied().cycle().take(BEHIND * 2).collect();
         skip_quiet(&mut speech);
         assert_eq!(speech.len(), BEHIND * 2);
+    }
+
+    #[test]
+    fn a_kennel_gets_frames_only_while_its_box_records() {
+        let (stream, mut server) = UnixStream::pair().expect("socket pair");
+        let mut kennels = Kennels::default();
+        kennels.0.insert(
+            PathBuf::from("box.mic"),
+            Kennel {
+                stream,
+                listening: false,
+            },
+        );
+        server.write_all(b"0").expect("state");
+        kennels.poll();
+        kennels.feed(&[1; FRAME]);
+        assert!(!kennels.listening());
+        server.write_all(b"01").expect("state");
+        kennels.poll();
+        assert!(kennels.listening());
+        kennels.feed(&[7; FRAME]);
+        let mut heard = [0u8; FRAME];
+        server.read_exact(&mut heard).expect("frame");
+        assert_eq!(heard, [7; FRAME]);
+        drop(server);
+        kennels.poll();
+        assert!(kennels.0.is_empty());
     }
 
     #[test]
