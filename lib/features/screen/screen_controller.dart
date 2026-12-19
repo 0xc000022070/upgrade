@@ -335,7 +335,10 @@ class HostScreenController extends ChangeNotifier {
     String character, {
     Set<StickyModifier> sticky = const {},
   }) {
-    sendKeysym(Keysyms.forCharacter(character), sticky: sticky);
+    final typed = sticky.contains(StickyModifier.shift)
+        ? character.toUpperCase()
+        : character;
+    sendKeysym(Keysyms.forCharacter(typed), sticky: sticky);
   }
 
   void sendKeysym(int keysym, {Set<StickyModifier> sticky = const {}}) {
