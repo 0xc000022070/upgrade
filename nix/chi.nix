@@ -8,6 +8,11 @@ let
   inherit (pkgs) lib;
 
   systems = [ "x86_64-linux" ];
+  generated = [
+    "check"
+    "test"
+    "analyze"
+  ];
   gates = [
     "check"
     "test"
@@ -131,7 +136,10 @@ in
       recipe gate [
         pkgs.nix
         pkgs.git
-      ] "nix develop path:${src} -c just ${gate}"
+      ] ''
+        ${lib.optionalString (lib.elem gate generated) "nix develop path:${src} -c sh -c 'just pub-build && (cd widgetbook && flutter pub get) && just gen'"}
+        nix develop path:${src} -c just ${gate}
+      ''
     ) gates
     ++ [
       (recipe "audit" [ pkgs.osv-scanner pkgs.git ] ''
