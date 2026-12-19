@@ -1,10 +1,20 @@
 {
   description = "Upgrade — local-first personal control plane (Flutter)";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    chi = {
+      url = "github:0xc000022070/chi";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      chi,
+    }:
     let
       inherit (nixpkgs) lib;
 
@@ -63,9 +73,10 @@
           }
         ) hostScenarios;
 
-      chi = import ./nix/chi.nix {
+      ci = import ./nix/chi.nix {
         pkgs = nixpkgs.legacyPackages.${system};
         src = self;
+        pipeline = chi.lib.pipeline nixpkgs.legacyPackages.aarch64-linux;
       };
 
       app = pkg: description: {
@@ -75,17 +86,20 @@
       };
     in
     {
-      inherit (chi) pipelines routines recipes;
+      inherit (ci) pipelines routines recipes;
 
       packages = lib.foldl' lib.recursiveUpdate { } [
         (lib.genAttrs engineSystems (system: {
           engine = nixpkgs.legacyPackages.${system}.callPackage ./nix/engine/package.nix { };
         }))
         (lib.mapAttrs (hostSystem: _: hostTools hostSystem) guestSystems)
-        { ${system} = chi.packages; }
+        {
+          ${system} = ci.packages;
+          aarch64-linux.pipeline-deploy-steps = ci.steps;
+        }
       ];
 
-      checks.${system}.pipeline-deploy = chi.check;
+      checks.${system}.pipeline-deploy = ci.check;
 
       apps = lib.mapAttrs (
         hostSystem: _:

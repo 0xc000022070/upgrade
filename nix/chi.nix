@@ -1,4 +1,8 @@
-{ pkgs, src }:
+{
+  pkgs,
+  src,
+  pipeline,
+}:
 
 let
   inherit (pkgs) lib;
@@ -86,15 +90,13 @@ in
       }
     ];
     install = "auto";
-    steps = false;
+    steps = true;
   };
 
   routines = {
     deps-update = {
       on.cron = "0 9 */2 * *";
       skill = "deps-update";
-      agent = "claude";
-      model = "";
       timeout = 3600;
       output = "pr";
       recipes = [ "audit" ] ++ gates;
@@ -102,8 +104,6 @@ in
     review = {
       on.event = "push";
       skill = "review";
-      agent = "claude";
-      model = "";
       timeout = 1800;
       output = "note";
       recipes = [
@@ -111,6 +111,11 @@ in
         "test"
       ];
     };
+  };
+
+  steps = pipeline.mkPipeline {
+    name = "pipeline-deploy-steps";
+    steps = [ (pipeline.steps.releaseNotes { }) ];
   };
 
   recipes = lib.genAttrs ([ "audit" ] ++ gates) (_: {
