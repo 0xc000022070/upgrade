@@ -31,6 +31,7 @@ pkgs.mkShell {
     pkgs.dart
     pkgs.sqlite
     pkgs.just
+    pkgs.git
     testfmt
     jdk
     pkgs.cargo
