@@ -33,3 +33,12 @@ abstract final class SyntaxColors {
   static const comment = Color(0xFF5B6470);
   static const annotation = Color(0xFF8A93B8);
 }
+
+Color? agentBrandColor(String agent) => switch (agent) {
+  'codex' => Color(0xFF10A37F),
+  'claude' => Color(0xFFD97757),
+  _ => null,
+};
+
+/// Burned into a cut photo, which leaves the app and so ignores the theme.
+const photoMarkInk = UpgradeColors.markInk;

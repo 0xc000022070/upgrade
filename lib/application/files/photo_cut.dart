@@ -27,7 +27,7 @@ void paintMarks(
     ..style = PaintingStyle.stroke
     ..strokeWidth = weight
     ..strokeJoin = StrokeJoin.miter
-    ..color = color ?? UpgradeColors.markInk;
+    ..color = color ?? photoMarkInk;
   for (final mark in marks) {
     final from = Offset(
       mark.from.dx * whole.width,
