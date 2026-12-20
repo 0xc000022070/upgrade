@@ -91,7 +91,8 @@ inputs() {
 
 full() {
   local passed=.dart_tool/test/passed key status=0
-  key=$(inputs)
+  # A chi run works on a source copy with no git tree to key the cache on.
+  key=$(inputs) || { local_tier; return; }
   if [ -z "${UPGRADE_TEST_FORCE:-}" ] && [ "$(cat "$passed" 2>/dev/null)" = "$key" ]; then
     echo "test: inputs $key already passed; UPGRADE_TEST_FORCE=1 runs them again"
     return 0
