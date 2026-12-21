@@ -1504,6 +1504,7 @@ PlatformSignal? signal(NetworkChanged change) => change.signal;
   test('only the shell sessions put host links to sleep and wake them', () {
     expect(_members(_links({'sleep', 'wake'}), except: _hostLinks), {
       _shellSessions: 2,
+      'lib/features/shell/session/shell_wake.dart': 1,
     }, reason: 'a sleep ends every yielding lease; $_seam');
   });
 
