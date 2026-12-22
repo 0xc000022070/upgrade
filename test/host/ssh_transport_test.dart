@@ -1,6 +1,7 @@
 @Tags(['host'])
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +72,36 @@ void main() {
     addTearDown(() => connection.close(UserClosed(testIntent())));
 
     expect(await connection.exitCode, 7);
+  });
+
+  test('a file lands in a directory only its user can open', () async {
+    final connection = await open();
+    addTearDown(() => connection.close(UserClosed(testIntent())));
+    Future<String> say(String command) async => (await connection.channels.exec(
+      command,
+      timeout: remoteCommandDeadline,
+    ))!.out.trim();
+    Future<FileWrite> put(String user) async => (await connection.channels.put(
+      remotePathFor(user, 'a.txt'),
+      FileBody.bytes(utf8.encode('landed')),
+      timeout: const Duration(seconds: 10),
+    ))!;
+    await say(
+      'rm -rf /tmp/upgrade-dev /tmp/upgrade-planted; '
+      'ln -s ~ /tmp/upgrade-planted',
+    );
+
+    final landed = await put('dev');
+    expect((landed.failure, landed.route), (null, FileRoute.sftp));
+    expect(
+      await say('stat -c %a /tmp/upgrade-dev; cat /tmp/upgrade-dev/a.txt'),
+      '700\nlanded',
+    );
+    expect(
+      (await put('planted')).failure,
+      '/tmp/upgrade-planted belongs to another user',
+    );
+    expect(await say('ls -A ~ | grep a.txt'), isEmpty);
   });
 
   test('an exec channel runs beside the shell without disturbing it', () async {

@@ -147,7 +147,8 @@ class Sender {
   }) async {
     checkActive?.call();
     final named = [
-      for (final path in imagePaths) RemoteFile.fromPath(path, Uint8List(0)),
+      for (final path in imagePaths)
+        RemoteFile.fromPath(path, Uint8List(0), user: target.host.user),
     ];
     final text = message == null
         ? sendPrompt(title: title, links: links, prompt: prompt, images: named)
@@ -212,7 +213,9 @@ class Sender {
     final images = <RemoteFile>[];
     for (final path in imagePaths) {
       try {
-        images.add(RemoteFile.fromPath(path, await readImage(path)));
+        images.add(
+          RemoteFile.fromPath(path, await readImage(path), user: host.user),
+        );
       } catch (error) {
         log(error);
         return const SendFailed('image unreadable');
@@ -259,17 +262,25 @@ class Sender {
   }
 }
 
-bool sentImage(String text, String path) => text
-    .split('\n')
-    .contains(RemoteFile.fromPath(path, Uint8List(0)).remotePath);
+/// Sends recorded before each user had a directory name the bare `/tmp/upgrade`.
+final _uploaded = RegExp(r'^/tmp/upgrade(-[^/]+)?/');
+
+bool sentImage(String text, String path) {
+  final name = RemoteFile.nameOf(path);
+  return text
+      .split('\n')
+      .any(
+        (line) =>
+            _uploaded.hasMatch(line) &&
+            line.replaceFirst(_uploaded, '') == name,
+      );
+}
 
 String sentMessage(String text) {
   final cut = text.lastIndexOf('\n\n');
   if (cut < 0) return text;
   final lines = text.substring(cut + 2).split('\n');
-  final named = lines.every(
-    (line) => line.startsWith('$remoteUploadDirectory/'),
-  );
+  final named = lines.every(_uploaded.hasMatch);
   return named ? text.substring(0, cut) : text;
 }
 

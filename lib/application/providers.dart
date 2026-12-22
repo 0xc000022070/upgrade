@@ -311,7 +311,7 @@ final linkPreviewsProvider = Provider<LinkPreviews>((ref) {
   return LinkPreviews(
     fetcher: LinkMetadataFetcher(),
     cache: LinkPreviewCache.inDirectory(
-      Directory(p.join(Directory.systemTemp.path, 'upgrade')),
+      Directory(p.join(Directory.systemTemp.path, 'upgrade-link-previews')),
     ),
   );
 });

@@ -371,8 +371,8 @@ class _AttachHelp extends StatelessWidget {
     'CAMERA takes photos here, as many as you like, and DONE sends them the '
         'same way, review first.',
     'PHONE picks any file off the phone. A PNG goes in like a photo; '
-        'anything else lands under /tmp/upgrade and its path is typed at the '
-        'cursor.',
+        'anything else lands in a directory of your own under /tmp and its '
+        'path is typed at the cursor.',
     'HELD is what a crop off the SCREEN viewer is kept in, for as long as '
         'the app is running. Tap one to attach it, × to drop it.',
   ];

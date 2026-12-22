@@ -264,7 +264,9 @@ class Transfers extends ChangeNotifier {
         if (failure == null) {
           for (final file in files) {
             if (taken == null) {
-              paths.add(remotePathFor('${const Uuid().v4()}/${file.name}'));
+              paths.add(
+                remotePathFor(host.user, '${const Uuid().v4()}/${file.name}'),
+              );
               continue;
             }
             paths.add(_claim(host.id, into!, file.name, taken));

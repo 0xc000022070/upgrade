@@ -46,7 +46,7 @@ void main() {
       );
       expect(clipboard.backend, ClipboardBackend.none);
       expect(clipboard.line, 'NONE · compositor without data-control');
-      expect(clipboardCommand(clipboard, 'a.png'), isNull);
+      expect(clipboardCommand(clipboard, '/tmp/upgrade-alex/a.png'), isNull);
     });
 
     test('wayland wins over the X display the same session also has', () {
@@ -128,10 +128,10 @@ void main() {
         },
       );
       expect(
-        clipboardCommand(clipboard, 'a.png'),
+        clipboardCommand(clipboard, '/tmp/upgrade-alex/a.png'),
         "sh -c 'XDG_RUNTIME_DIR='\\''/run/user/1000'\\'' "
         "WAYLAND_DISPLAY='\\''wayland-1'\\'' wl-copy --type image/png "
-        "< '\\''/tmp/upgrade/a.png'\\'' >/dev/null 2>&1 "
+        "< '\\''/tmp/upgrade-alex/a.png'\\'' >/dev/null 2>&1 "
         "&& echo UPGRADE_CLIPBOARD=set'",
       );
     });
@@ -142,7 +142,7 @@ void main() {
         environment: {'DISPLAY': ':0'},
       );
       expect(
-        clipboardCommand(clipboard, 'a.png'),
+        clipboardCommand(clipboard, '/tmp/upgrade-alex/a.png'),
         contains(
           "DISPLAY='\\'':0'\\'' xclip -selection clipboard -t image/png",
         ),
@@ -161,12 +161,12 @@ void main() {
         script(
           clipboardCommand(
             const HostClipboard(ClipboardBackend.macos),
-            'a.png',
+            '/tmp/upgrade-alex/a.png',
           ),
         ),
         allOf(
           contains('«class PNGf»'),
-          contains("'end run' '/tmp/upgrade/a.png' >"),
+          contains("'end run' '/tmp/upgrade-alex/a.png' >"),
         ),
       );
     });

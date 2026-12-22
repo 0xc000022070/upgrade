@@ -111,14 +111,14 @@ void main() {
       title: 'what is wrong here',
       links: const ['https://a.example'],
       images: [
-        RemoteFile('a.png', Uint8List(0)),
-        RemoteFile('b.png', Uint8List(0)),
+        RemoteFile('a.png', Uint8List(0), user: 'developer'),
+        RemoteFile('b.png', Uint8List(0), user: 'developer'),
       ],
     );
     expect(
       prompt,
       'what is wrong here\n\nhttps://a.example\n'
-      '/tmp/upgrade/a.png\n/tmp/upgrade/b.png',
+      '/tmp/upgrade-developer/a.png\n/tmp/upgrade-developer/b.png',
     );
   });
 
@@ -127,9 +127,9 @@ void main() {
       sendPrompt(
         title: 'what is wrong here',
         links: const [],
-        images: [RemoteFile('a.png', Uint8List(0))],
+        images: [RemoteFile('a.png', Uint8List(0), user: 'developer')],
       ),
-      'what is wrong here\n\n/tmp/upgrade/a.png',
+      'what is wrong here\n\n/tmp/upgrade-developer/a.png',
     );
   });
 
@@ -150,10 +150,10 @@ void main() {
         title: 'auth refresh',
         prompt: 'tests first',
         links: const ['https://a.example'],
-        images: [RemoteFile('a.png', Uint8List(0))],
+        images: [RemoteFile('a.png', Uint8List(0), user: 'developer')],
       ),
       'tests first\n\nITEM\nauth refresh\n\n'
-      'https://a.example\n/tmp/upgrade/a.png',
+      'https://a.example\n/tmp/upgrade-developer/a.png',
     );
   });
 
@@ -171,18 +171,33 @@ void main() {
 
   test('a name is the file s own and cannot climb out of the directory', () {
     expect(
-      RemoteFile.fromPath('/data/app/attachments/019-a.png', Uint8List(0)).name,
+      RemoteFile.fromPath(
+        '/data/app/attachments/019-a.png',
+        Uint8List(0),
+        user: 'developer',
+      ).name,
       '019-a.png',
     );
     expect(
-      RemoteFile.fromPath('../../etc/passwd', Uint8List(0)).remotePath,
-      '/tmp/upgrade/passwd',
+      RemoteFile.fromPath(
+        '../../etc/passwd',
+        Uint8List(0),
+        user: 'developer',
+      ).remotePath,
+      '/tmp/upgrade-developer/passwd',
     );
     expect(
-      RemoteFile.fromPath("a b';rm -rf .png", Uint8List(0)).name,
+      RemoteFile.fromPath(
+        "a b';rm -rf .png",
+        Uint8List(0),
+        user: 'developer',
+      ).name,
       'a_b__rm_-rf_.png',
     );
-    expect(RemoteFile.fromPath('/x/.hidden', Uint8List(0)).name, 'file.hidden');
+    expect(
+      RemoteFile.fromPath('/x/.hidden', Uint8List(0), user: 'developer').name,
+      'file.hidden',
+    );
   });
 
   group('remote transaction failures', () {
@@ -261,41 +276,44 @@ void main() {
       readImage: readImage ?? (path) async => Uint8List.fromList([1, 2, 3]),
     );
 
-    test('reviewed message replaces composed text without duplicating URLs', () async {
-      String? outgoing;
-      final state =
-          await sender(({
-            required address,
-            required port,
-            required user,
-            required privateKey,
-            required kind,
-            required directory,
-            required prompt,
-            images = const <RemoteFile>[],
-            model,
-            onPane,
-            required verifier,
-          }) async {
-            outgoing = prompt;
-            return const SpawnRefused(SpawnRefusal.noSession);
-          })(
-            sendId: 'send-1',
-            target: _target(),
-            itemId: await onlyTaskId(),
-            kind: const ClaudeKind(),
-            title: 'Original title',
-            prompt: 'Original prompt',
-            links: const ['https://a.example'],
-            message: 'Reviewed instructions\n\nhttps://a.example',
-            imagePaths: const ['/data/photo.png'],
-          );
-      expect(state, isA<SendFailed>());
-      expect(
-        outgoing,
-        'Reviewed instructions\n\nhttps://a.example\n\n/tmp/upgrade/photo.png',
-      );
-    });
+    test(
+      'reviewed message replaces composed text without duplicating URLs',
+      () async {
+        String? outgoing;
+        final state =
+            await sender(({
+              required address,
+              required port,
+              required user,
+              required privateKey,
+              required kind,
+              required directory,
+              required prompt,
+              images = const <RemoteFile>[],
+              model,
+              onPane,
+              required verifier,
+            }) async {
+              outgoing = prompt;
+              return const SpawnRefused(SpawnRefusal.noSession);
+            })(
+              sendId: 'send-1',
+              target: _target(),
+              itemId: await onlyTaskId(),
+              kind: const ClaudeKind(),
+              title: 'Original title',
+              prompt: 'Original prompt',
+              links: const ['https://a.example'],
+              message: 'Reviewed instructions\n\nhttps://a.example',
+              imagePaths: const ['/data/photo.png'],
+            );
+        expect(state, isA<SendFailed>());
+        expect(
+          outgoing,
+          'Reviewed instructions\n\nhttps://a.example\n\n/tmp/upgrade-developer/photo.png',
+        );
+      },
+    );
 
     test('a pane id is a row, and the row says where it went', () async {
       final calls = <_Call>[];
@@ -470,7 +488,7 @@ void main() {
       expect(
         calls.single.prompt,
         'what is wrong here\n\nhttps://a.example\n'
-        '/tmp/upgrade/first.png\n/tmp/upgrade/second.jpg',
+        '/tmp/upgrade-developer/first.png\n/tmp/upgrade-developer/second.jpg',
       );
     });
 

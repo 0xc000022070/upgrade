@@ -1,13 +1,7 @@
 import 'dart:convert';
 
 export 'package:upgrade/platform/shell/remote_shell.dart'
-    show
-        RemoteFile,
-        remoteCommandDeadline,
-        remotePathFor,
-        remoteUploadDirectory,
-        shellQuote,
-        underSh;
+    show RemoteFile, remoteCommandDeadline, remotePathFor, shellQuote, underSh;
 
 import 'package:upgrade/platform/shell/remote_shell.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
@@ -182,8 +176,8 @@ HostClipboard parseProbe(ExecResult result) {
 /// Every backend's tool forks to go on serving the selection after the command returns,
 /// so both of its outputs go to `/dev/null`: a child still holding the channel's pipes
 /// would keep the channel from closing, and the paste is waiting on that close.
-String? clipboardCommand(HostClipboard clipboard, String fileName) =>
-    clipboardImageCommand(clipboard, remotePathFor(fileName), marked: true);
+String? clipboardCommand(HostClipboard clipboard, String remotePath) =>
+    clipboardImageCommand(clipboard, remotePath, marked: true);
 
 const clipboardSetMarker = 'UPGRADE_CLIPBOARD=set';
 

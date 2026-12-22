@@ -162,6 +162,10 @@ Future<PasteResult> _run(
     return const PasteResult(PasteOutcome.failed, detail: 'no host');
   }
   final clipboard = await store.clipboardFor(session);
+  final paths = [
+    for (final image in images)
+      remotePathFor(session.host.user, image.fileName),
+  ];
   final landings = StreamController<(int, PasteResult?)>();
   atMost(
     uploadWidth,
@@ -172,7 +176,8 @@ Future<PasteResult> _run(
           report(i, items[i].to(AttachStage.sending));
           final failed = await _upload(
             channels!,
-            images[i],
+            paths[i],
+            images[i].body,
             (sent) => report(i, items[i].to(AttachStage.sending, sent: sent)),
             uploadsSharing(images.length),
           );
@@ -197,14 +202,8 @@ Future<PasteResult> _run(
       if (before != null && !await before(pasted)) break;
       report(index, items[index].to(AttachStage.pasting));
       last = images[index].image
-          ? await _paste(
-              store,
-              session,
-              channels,
-              clipboard,
-              images[index].fileName,
-            )
-          : _typePath(session, images[index].fileName);
+          ? await _paste(store, session, channels, clipboard, paths[index])
+          : _typePath(session, paths[index]);
       report(
         index,
         items[index].to(
@@ -223,16 +222,17 @@ Future<PasteResult> _run(
 
 Future<PasteResult?> _upload(
   HostChannels channels,
-  PasteFile image,
+  String path,
+  FileBody body,
   PutProgress onProgress,
   int sharing,
 ) async {
   final FileWrite? landed;
   try {
     landed = await channels.put(
-      remotePathFor(image.fileName),
-      image.body,
-      timeout: _uploadDeadline(image.body.length, sharing),
+      path,
+      body,
+      timeout: _uploadDeadline(body.length, sharing),
       onProgress: onProgress,
     );
   } catch (error) {
@@ -247,8 +247,8 @@ Future<PasteResult?> _upload(
       : PasteResult(PasteOutcome.failed, detail: failure);
 }
 
-PasteResult _typePath(ShellSession session, String fileName) {
-  session.terminal.paste('${shellQuote(remotePathFor(fileName))} ');
+PasteResult _typePath(ShellSession session, String path) {
+  session.terminal.paste('${shellQuote(path)} ');
   return const PasteResult(PasteOutcome.path);
 }
 
@@ -257,9 +257,9 @@ Future<PasteResult> _paste(
   ShellSession session,
   HostChannels channels,
   HostClipboard clipboard,
-  String fileName,
+  String path,
 ) async {
-  final command = clipboardCommand(clipboard, fileName);
+  final command = clipboardCommand(clipboard, path);
   String? reason = clipboard.reason;
   if (command != null) {
     try {
@@ -279,6 +279,6 @@ Future<PasteResult> _paste(
       reason = '$error';
     }
   }
-  session.terminal.paste('${remotePathFor(fileName)} ');
+  session.terminal.paste('$path ');
   return PasteResult(PasteOutcome.path, detail: reason);
 }

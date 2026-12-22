@@ -109,7 +109,10 @@ void main() {
       expect(commands[0], contains('uname -s'));
       expect(
         commands[1],
-        putCommand(remotePathFor(clip.fileName), await clip.file.length()),
+        putCommand(
+          remotePathFor(_oak.user, clip.fileName),
+          await clip.file.length(),
+        ),
       );
       expect(connection.execs[3].stdin, await clip.file.readAsBytes());
       expect(commands[2], contains('wl-copy --type image/png'));
@@ -170,7 +173,7 @@ void main() {
     expect(result.outcome, PasteOutcome.path);
     expect(result.line, 'PATH · no display server');
     expect(connection.execs.skip(2), hasLength(2));
-    expect(connection.written, contains('/tmp/upgrade/${clip.fileName}'));
+    expect(connection.written, contains('/tmp/upgrade-alex/${clip.fileName}'));
     expect(connection.writes.any((bytes) => bytes.contains(0x16)), isFalse);
   });
 
@@ -200,7 +203,7 @@ void main() {
       connection.execs.map((exec) => exec.command),
       isNot(contains(contains('wl-copy --type'))),
     );
-    expect(connection.written, contains("'/tmp/upgrade/u1/notes.txt' "));
+    expect(connection.written, contains("'/tmp/upgrade-alex/u1/notes.txt' "));
     expect(connection.writes.any((bytes) => bytes.contains(0x16)), isFalse);
   });
 
@@ -277,7 +280,7 @@ void main() {
     );
 
     expect(result.line, 'PATH · wayland exit 1');
-    expect(connection.written, contains('/tmp/upgrade/'));
+    expect(connection.written, contains('/tmp/upgrade-alex/'));
   });
 
   test(
@@ -304,7 +307,10 @@ void main() {
       );
 
       expect(result.line, 'PATH · wayland failed');
-      expect(connection.written, contains('/tmp/upgrade/${clip.fileName}'));
+      expect(
+        connection.written,
+        contains('/tmp/upgrade-alex/${clip.fileName}'),
+      );
       expect(connection.writes.any((bytes) => bytes.contains(0x16)), isFalse);
     },
   );
@@ -331,7 +337,7 @@ void main() {
     expect(name, matches(RegExp(r'^[0-9a-f-]+\.png$')));
     expect(
       connection.execs[3].command,
-      putCommand(remotePathFor(name), bytes.length),
+      putCommand(remotePathFor(_oak.user, name), bytes.length),
     );
     expect(connection.execs[3].stdin, bytes);
     expect(clips.count, 1);

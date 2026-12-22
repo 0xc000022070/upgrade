@@ -49,13 +49,13 @@ void main() {
           stderr: Uint8List(0),
         );
       },
-      path: '/tmp/upgrade/a.png',
+      path: '/tmp/upgrade-alex/a.png',
       body: FileBody.bytes(bytes),
       timeout: const Duration(seconds: 1),
     );
     expect(write.ok, isTrue);
     expect(write.route, FileRoute.exec);
-    expect(runs.single.$1, putCommand('/tmp/upgrade/a.png', bytes.length));
+    expect(runs.single.$1, putCommand('/tmp/upgrade-alex/a.png', bytes.length));
     expect(runs.single.$2, bytes);
   });
 
@@ -64,7 +64,7 @@ void main() {
     final write = putFile(
       sftp: () => throw SSHChannelRequestError('no sftp'),
       exec: (_, _) => Completer<ExecResult>().future,
-      path: '/tmp/upgrade/a.png',
+      path: '/tmp/upgrade-alex/a.png',
       body: FileBody.bytes(bytes, stop: stop),
       timeout: const Duration(seconds: 1),
     );
@@ -80,7 +80,7 @@ void main() {
         stdout: Uint8List(0),
         stderr: Uint8List.fromList(utf8.encode(err)),
       ),
-      path: '/tmp/upgrade/a.png',
+      path: '/tmp/upgrade-alex/a.png',
       body: FileBody.bytes(bytes),
       timeout: const Duration(seconds: 1),
     );
@@ -99,7 +99,7 @@ void main() {
           stderr: Uint8List.fromList(utf8.encode('No space left\n')),
         );
       },
-      path: '/tmp/upgrade/a.png',
+      path: '/tmp/upgrade-alex/a.png',
       body: FileBody.bytes(bytes),
       timeout: const Duration(seconds: 1),
     );
@@ -189,7 +189,7 @@ void main() {
       putFile(
         sftp: () => throw SSHStateError('closed'),
         exec: (_, _) => fail('exec ran'),
-        path: '/tmp/upgrade/a.png',
+        path: '/tmp/upgrade-alex/a.png',
         body: FileBody.bytes(bytes),
         timeout: const Duration(seconds: 1),
       ),
@@ -222,6 +222,60 @@ void main() {
     expect(write.ok, isFalse);
     expect(disk.files.keys, ['/srv/a.txt']);
     expect(utf8.decode(disk.files['/srv/a.txt']!), 'old');
+  });
+
+  test('only a directory of our own takes an upload', () async {
+    const path = '/tmp/upgrade-alex/a.png';
+    Future<FileWrite> into(_Disk disk) => putFile(
+      sftp: () async => HostSftp(disk),
+      exec: (_, _) => fail('exec ran'),
+      path: path,
+      body: FileBody.bytes(bytes),
+      timeout: const Duration(seconds: 1),
+    );
+
+    final fresh = _Disk();
+    expect((await into(fresh)).ok, isTrue);
+    expect(fresh.files[path], bytes);
+    expect(fresh.made['/tmp/upgrade-alex']!.mode!.value & 0x1ff, 0x1c0);
+
+    for (final planted in [
+      SftpFileAttrs(userID: 1001, mode: const SftpFileMode.value(0x41ff)),
+      SftpFileAttrs(userID: 1000, mode: const SftpFileMode.value(0xa1ff)),
+    ]) {
+      final disk = _Disk()..made['/tmp/upgrade-alex'] = planted;
+      final write = await into(disk);
+      expect(write.failure, '/tmp/upgrade-alex belongs to another user');
+      expect(disk.files.keys, ['/srv/a.txt']);
+    }
+  });
+
+  test('the command refuses a link standing in for the directory', () async {
+    final elsewhere = Directory.systemTemp.createTempSync('put-');
+    final link = Link('/tmp/upgrade-${elsewhere.path.split('/').last}')
+      ..createSync(elsewhere.path);
+    addTearDown(() {
+      link.deleteSync();
+      elsewhere.deleteSync(recursive: true);
+    });
+    final refused = await Process.run('sh', [
+      '-c',
+      '${putCommand('${link.path}/a', 0)} </dev/null',
+    ]);
+    expect(refused.exitCode, isNot(0));
+    expect(refused.stderr, contains('belongs to another user'));
+    expect(elsewhere.listSync(), isEmpty);
+  });
+
+  test('the command makes the directory for its user alone', () async {
+    final directory = Directory('/tmp/upgrade-put-$pid');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final put = await Process.run('sh', [
+      '-c',
+      '${putCommand('${directory.path}/a', 0)} </dev/null',
+    ]);
+    expect(put.stdout, '$putLanded\n');
+    expect(directory.statSync().mode & 0x1ff, 0x1c0);
   });
 
   test('a landed upload replaces the file, posix-rename or not', () async {
@@ -261,7 +315,7 @@ void main() {
         putFile(
           sftp: () async => sftp,
           exec: (_, _) => fail('exec ran'),
-          path: '/tmp/upgrade/a.png',
+          path: '/tmp/upgrade-alex/a.png',
           body: FileBody.bytes(bytes),
           timeout: const Duration(seconds: 1),
         ),
@@ -279,13 +333,19 @@ final class _Disk implements SftpClient {
   final bool posixRename;
   final Completer<void>? renaming;
   final files = <String, List<int>>{'/srv/a.txt': utf8.encode('old')};
+  final made = <String, SftpFileAttrs>{};
 
   @override
   Future<SftpHandsake> get handshake async => SftpHandsake(3, const {});
 
   @override
   Future<SftpFileAttrs> stat(String path, {bool followLink = true}) async {
-    if (path == '/srv') {
+    if (made[path] case final attrs?) {
+      return attrs.isSymbolicLink && followLink
+          ? SftpFileAttrs(mode: const SftpFileMode.value(0x41ed))
+          : attrs;
+    }
+    if (path == '/srv' || path == '/tmp') {
       return SftpFileAttrs(mode: const SftpFileMode.value(0x41ed));
     }
     if (files.containsKey(path)) {
@@ -301,6 +361,14 @@ final class _Disk implements SftpClient {
   }) async {
     files[path] = [];
     return _DiskFile(this, path);
+  }
+
+  @override
+  Future<void> mkdir(String path, [SftpFileAttrs? attrs]) async {
+    made[path] = SftpFileAttrs(
+      userID: 1000,
+      mode: SftpFileMode.value(0x4000 | attrs!.mode!.value),
+    );
   }
 
   @override
@@ -327,6 +395,9 @@ final class _DiskFile implements SftpFile {
 
   final _Disk disk;
   final String path;
+
+  @override
+  Future<SftpFileAttrs> stat() async => SftpFileAttrs(userID: 1000);
 
   @override
   SftpFileWriter write(

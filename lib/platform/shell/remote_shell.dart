@@ -210,31 +210,39 @@ ShellPlace parseShellPlace(String source) {
   );
 }
 
-/// World-writable and cleared by the host's own reboot, which is the right lifetime for
-/// a file nothing ever comes back for.
-const remoteUploadDirectory = '/tmp/upgrade';
+/// Cleared by the host's own reboot, which is the right lifetime for a file nothing ever
+/// comes back for. One per user, because the first to make it is the only one who can write.
+String remotePathFor(String user, String fileName) =>
+    '/tmp/upgrade-${_safeName(user)}/$fileName';
 
-String remotePathFor(String fileName) => '$remoteUploadDirectory/$fileName';
+String? uploadDirectoryOf(String path) =>
+    RegExp('^/tmp/upgrade-[^/]+(?=/)').stringMatch(path);
+
+String _safeName(String name) =>
+    name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
 
 class RemoteFile {
-  const RemoteFile(this.name, this.bytes);
+  const RemoteFile(this.name, this.bytes, {required this.user});
 
   /// The path is the app's own and its names are uuids, but a name is about to be
-  /// interpolated into a remote path, and one that could climb out of
-  /// [remoteUploadDirectory] must not be able to.
-  factory RemoteFile.fromPath(String path, Uint8List bytes) {
-    final base = path.split('/').last;
-    final safe = base.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    return RemoteFile(
-      safe.isEmpty || safe.startsWith('.') ? 'file$safe' : safe,
-      bytes,
-    );
+  /// interpolated into a remote path, and one that could climb out of the upload
+  /// directory must not be able to.
+  factory RemoteFile.fromPath(
+    String path,
+    Uint8List bytes, {
+    required String user,
+  }) => RemoteFile(nameOf(path), bytes, user: user);
+
+  static String nameOf(String path) {
+    final safe = _safeName(path.split('/').last);
+    return safe.isEmpty || safe.startsWith('.') ? 'file$safe' : safe;
   }
 
   final String name;
   final Uint8List bytes;
+  final String user;
 
-  String get remotePath => remotePathFor(name);
+  String get remotePath => remotePathFor(user, name);
 }
 
 /// The pinentry's own runtime directory; the shell expands it on the host, never the

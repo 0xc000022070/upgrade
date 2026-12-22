@@ -8,7 +8,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:upgrade/platform/ssh/connection_supervisor.dart'
     show ExecResult;
 import 'package:upgrade/platform/shell/remote_shell.dart'
-    show shellQuote, underSh;
+    show shellQuote, underSh, uploadDirectoryOf;
 
 final class HostSftp {
   HostSftp(this.client, {this.closeDeadline = const Duration(seconds: 2)});
@@ -57,13 +57,24 @@ String putCommand(String path, int length) {
   final slash = path.lastIndexOf('/');
   final directory = slash <= 0 ? null : path.substring(0, slash);
   final part = shellQuote(partPath(path));
+  final uploads = uploadDirectoryOf(path);
   return underSh(
+    '${uploads == null ? '' : _ownUploads(uploads)}'
     '${directory == null ? '' : 'mkdir -p ${shellQuote(directory)} && '}'
     '{ cat > $part && [ \$(wc -c < $part) -eq $length ] && '
     'mv -f $part ${shellQuote(path)} && echo $putLanded; } '
     '|| { rm -f $part; exit 1; }',
   );
 }
+
+String _ownUploads(String directory) {
+  final quoted = shellQuote(directory);
+  return 'umask 077; mkdir -p $quoted; '
+      '[ -O $quoted ] && [ ! -L $quoted ] || '
+      '{ echo ${shellQuote(_notOurs(directory))} >&2; exit 1; }; ';
+}
+
+String _notOurs(String directory) => '$directory belongs to another user';
 
 String partPath(String path) {
   final slash = path.lastIndexOf('/');
@@ -167,7 +178,10 @@ Future<FileWrite> putFile({
   } on TimeoutException {
     failure = 'upload timed out';
   } on SftpStatusError catch (error) {
-    failure = error.message;
+    final uploads = uploadDirectoryOf(path);
+    failure = uploads != null && error.code == SftpStatusCode.permissionDenied
+        ? _notOurs(uploads)
+        : error.message;
   } on SftpError catch (error) {
     failure = '$error';
   } catch (_) {
@@ -248,6 +262,8 @@ Future<void> _write(
         SftpFileOpenMode.write,
   );
   try {
+    final uploads = uploadDirectoryOf(path);
+    if (uploads != null) await _checkOwner(client, uploads, file);
     await file.write(body.open(), onProgress: onProgress).done;
   } finally {
     await file.close();
@@ -263,6 +279,17 @@ Future<void> _write(
   }
 }
 
+/// Anyone can make a name under /tmp first. The part just opened says which uid is ours.
+Future<void> _checkOwner(
+  SftpClient client,
+  String directory,
+  SftpFile ours,
+) async {
+  final made = await client.stat(directory, followLink: false);
+  if (made.isDirectory && made.userID == (await ours.stat()).userID) return;
+  throw SftpStatusError(SftpStatusCode.permissionDenied, _notOurs(directory));
+}
+
 Future<bool> _exists(SftpClient client, String path) async {
   try {
     await client.stat(path);
@@ -274,13 +301,19 @@ Future<bool> _exists(SftpClient client, String path) async {
 }
 
 Future<void> _directories(SftpClient client, String path) async {
+  final uploads = uploadDirectoryOf(path);
   final parts = path.split('/')..removeLast();
   var at = '';
   for (final part in parts.skip(1)) {
     at = '$at/$part';
     if (await _isDirectory(client, at)) continue;
     try {
-      await client.mkdir(at);
+      await client.mkdir(
+        at,
+        at == uploads
+            ? SftpFileAttrs(mode: const SftpFileMode.value(0x1c0))
+            : null,
+      );
     } on SftpStatusError {
       if (!await _isDirectory(client, at)) rethrow;
     }
