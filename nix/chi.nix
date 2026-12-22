@@ -142,11 +142,12 @@ in
       ''
     ) gates
     ++ [
-      (recipe "audit" [ pkgs.osv-scanner pkgs.git ] ''
+      (recipe "audit" [ pkgs.osv-scanner ] ''
         lockfiles=()
-        while read -r lockfile; do
+        shopt -s nullglob
+        for lockfile in pubspec.lock */pubspec.lock packages/*/pubspec.lock */Cargo.lock; do
           lockfiles+=(--lockfile "$lockfile")
-        done < <(git ls-files '*pubspec.lock' '*Cargo.lock')
+        done
         osv-scanner scan source "''${lockfiles[@]}"
       '')
     ]
