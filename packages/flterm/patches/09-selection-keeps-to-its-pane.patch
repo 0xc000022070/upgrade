@@ -20,10 +20,28 @@ index b65b489..9e5f884 100644
    ///
    /// Programs enable DEC private modes 9, 1000, 1002, or 1003 to receive
 diff --git a/lib/src/controller/terminal_session.dart b/lib/src/controller/terminal_session.dart
-index 02b5a27..be73ea1 100644
+index 02b5a27..3403a77 100644
 --- a/lib/src/controller/terminal_session.dart
 +++ b/lib/src/controller/terminal_session.dart
-@@ -178,6 +178,12 @@ final class TerminalSession extends TerminalController with ChangeNotifier {
+@@ -30,6 +30,17 @@ final class TerminalSession extends TerminalController with ChangeNotifier {
+   final bool _preserveSnapshotColors;
+   final _viewportChanges = ChangeNotifier();
+   final _frameChanges = ChangeNotifier();
++  var _echoOverlay = '';
++
++  /// Text drawn at the cursor ahead of the host's answer, without entering the
++  /// terminal. Leading backspaces (U+0008) blank the cells to the cursor's left.
++  String get echoOverlay => _echoOverlay;
++
++  set echoOverlay(String value) {
++    if (_echoOverlay == value) return;
++    _echoOverlay = value;
++    notifyListeners();
++  }
+   var _geometryCommitDepth = 0;
+   var _geometryRevision = 0;
+   var _stateNotificationPending = false;
+@@ -178,6 +189,12 @@ final class TerminalSession extends TerminalController with ChangeNotifier {
      return _selection.hasSelection;
    }
  
@@ -36,7 +54,7 @@ index 02b5a27..be73ea1 100644
    bool get isDisposed => _disposed;
  
    bool get isResizeDeferred => _deferResize && _restorationState == .restoring;
-@@ -914,10 +920,8 @@ final class TerminalSession extends TerminalController with ChangeNotifier {
+@@ -914,10 +931,8 @@ final class TerminalSession extends TerminalController with ChangeNotifier {
        );
        installDefaultKittyPngDecoder();
        _wireTerminalCallbacks();

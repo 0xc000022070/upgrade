@@ -314,6 +314,7 @@ void main() {
     expect(connection.writes.length, writes);
     expect(session.agentInput.hasText, isTrue);
     session.clearAgentInput();
+    await tester.pump(const Duration(milliseconds: 400));
     await unmount(tester);
   });
 

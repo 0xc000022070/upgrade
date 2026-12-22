@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flterm/flterm.dart';
 
 import 'package:upgrade/data/host_system.dart';
+import 'package:upgrade/features/shell/session/echo_prediction.dart';
 import 'package:upgrade/platform/herdr/agent_kind.dart';
 import 'package:upgrade/platform/herdr/agent_input.dart';
 import 'package:upgrade/application/hosts/host_providers.dart';
@@ -501,6 +502,10 @@ class ShellSession extends ChangeNotifier {
 
   bool _feeding = false;
 
+  late final echo = EchoPrediction(
+    onChange: (overlay) => showEcho(terminal, overlay),
+  );
+
   bool _moshPane = false;
 
   static final _moshPaneMouse = utf8.encode('\x1b[?1002h\x1b[?1006h');
@@ -510,6 +515,7 @@ class ShellSession extends ChangeNotifier {
     _feeding = true;
     try {
       terminal.write(bytes);
+      echo.hostOutput(bytes);
       if (_moshPane && terminal.mouseTracking == MouseTracking.none) {
         terminal.write(_moshPaneMouse);
       }
@@ -624,6 +630,7 @@ class ShellSession extends ChangeNotifier {
     if (_retired) return;
     _retired = true;
     clearAgentInput();
+    echo.dispose();
     unawaited(_foregroundProcesses?.cancel());
     _foregroundProcesses = null;
     clearEngineForeground();
@@ -1577,6 +1584,13 @@ class ShellSessions extends ChangeNotifier {
       // A key is not a read: the bar's bytes never pass the view, so a shell asked
       // for something from up in the scrollback would answer off the screen.
       session.followTail();
+      session.echo.typed(
+        bytes,
+        eligible:
+            session.state is ShellLive &&
+            session.terminal.activeScreen == TerminalScreen.primary &&
+            session.terminal.mouseTracking == MouseTracking.none,
+      );
       session.connection?.write(bytes);
     }
     if (session.sticky.isEmpty) return;

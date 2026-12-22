@@ -1,0 +1,71 @@
+# a predicted echo is drawn at the cursor as preedit text, with leading backspaces blanking the cells before it
+#
+# Against flterm 3509e4219b2f47b0915c11214294c7b0d0cef601. Regenerate with `just pub flterm generate`.
+
+diff --git a/lib/src/rendering/frame_preedit.dart b/lib/src/rendering/frame_preedit.dart
+index 338f27e..d25a142 100644
+--- a/lib/src/rendering/frame_preedit.dart
++++ b/lib/src/rendering/frame_preedit.dart
+@@ -90,15 +90,25 @@ final class _PreeditText {
+   final String text;
+   final List<_PreeditCluster> clusters;
+   final int cellWidth;
++  final int erase;
+ 
+-  const _PreeditText(this.text, this.clusters, this.cellWidth);
++  const _PreeditText(this.text, this.clusters, this.cellWidth, [this.erase = 0]);
+ 
+-  const _PreeditText.empty() : text = '', clusters = const [], cellWidth = 0;
++  const _PreeditText.empty()
++    : text = '',
++      clusters = const [],
++      cellWidth = 0,
++      erase = 0;
+ 
+   factory _PreeditText.parse(String text) {
+     if (text.isEmpty) return const _PreeditText.empty();
+ 
+-    final codepoints = text.runes.toList(growable: false);
++    final all = text.runes.toList(growable: false);
++    var erase = 0;
++    while (erase < all.length && all[erase] == 0x08) {
++      erase++;
++    }
++    final codepoints = all.sublist(erase);
+     final clusters = <_PreeditCluster>[];
+     var cellWidth = 0;
+     var index = 0;
+@@ -122,16 +132,29 @@ final class _PreeditText {
+       index = end;
+     }
+ 
+-    return _PreeditText(text, clusters, cellWidth);
++    while (cellWidth < erase) {
++      clusters.add(
++        const _PreeditCluster(
++          text: ' ',
++          firstCodepoint: 0x20,
++          graphemeLength: 1,
++          span: 1,
++        ),
++      );
++      cellWidth++;
++    }
++
++    return _PreeditText(text, clusters, cellWidth, erase);
+   }
+ 
+   bool get isEmpty => clusters.isEmpty;
+ 
+   int startCol(int cursorCol, int cols) {
+-    final rightWidth = cols - cursorCol;
++    final from = math.max(0, cursorCol - erase);
++    final rightWidth = cols - from;
+     return cellWidth <= rightWidth
+-        ? cursorCol
+-        : math.max(0, cursorCol - (cellWidth - rightWidth));
++        ? from
++        : math.max(0, from - (cellWidth - rightWidth));
+   }
+ 
+   ({int clusterOffset, int width}) visibleSuffix(int maxWidth) {

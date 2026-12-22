@@ -27,5 +27,9 @@ void answerInColours(TerminalController terminal, TerminalPalette palette) {
   );
 }
 
+void showEcho(TerminalController terminal, String overlay) {
+  if (terminal is TerminalSession) terminal.echoOverlay = overlay;
+}
+
 Selection? selectionOf(TerminalController terminal) =>
     terminal is TerminalSession ? terminal.terminal.selection : null;
