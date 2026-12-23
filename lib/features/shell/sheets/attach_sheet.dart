@@ -18,7 +18,7 @@ import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
 import 'package:upgrade/features/photos/photo_capture.dart';
 import 'package:upgrade/features/photos/photo_review.dart';
-import 'package:upgrade/features/shell/input/clip_paste.dart';
+import 'package:upgrade/features/shell/input/attachments.dart';
 import 'package:upgrade/features/shell/input/photo_attach.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:upgrade/features/files/transfer_queue.dart';
@@ -26,11 +26,6 @@ import 'package:upgrade/features/files/transfers.dart';
 import 'package:uuid/uuid.dart';
 
 const attachSheetLinger = Duration(milliseconds: 700);
-
-/// The pause between two pictures going in. Each one is a clipboard write and a
-/// keystroke, and the agent reads the clipboard on the keystroke: the next write has to
-/// wait for that read.
-const attachGap = Duration(milliseconds: 300);
 
 typedef PhotoPicker = Future<List<Uint8List>> Function(
   BuildContext context,
@@ -91,156 +86,63 @@ class _AttachSheet extends ConsumerStatefulWidget {
 }
 
 class _AttachSheetState extends ConsumerState<_AttachSheet> {
-  String? _status;
-  bool _busy = false;
+  late final _attachments = Attachments(
+    store: ref.read(shellSessionsProvider),
+    session: widget.session,
+    transfers: ref.read(transfersProvider),
+  );
   bool _help = false;
 
-  List<QueuedFile> _queue = const [];
-  List<AttachItem> _items = const [];
-
-  Future<void> _attachHeld(UserIntent intent, Clip clip) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _status = 'SENDING';
-      _queue = const [];
-    });
-    final result = await pasteClip(
-      store: ref.read(shellSessionsProvider),
-      session: widget.session,
-      clip: clip,
-      action: UserAction(intent),
-    );
-    await _finish(result);
+  @override
+  void dispose() {
+    _attachments.dispose();
+    super.dispose();
   }
 
   Future<void> _attachPhotos(
     UserIntent intent,
     String source,
     PhotoPicker pick,
-  ) => _attach(
-    intent,
-    source,
-    () async => [
-      for (final photo in await pick(context, _preparing))
-        (
-          file: (
-            fileName: freshPngName(),
-            body: FileBody.bytes(photo),
-            image: true,
-          ),
-          queued: QueuedFile(name: '', bytes: photo.length, thumb: photo),
-        ),
-    ],
-  );
-
-  void _preparing(int index, int count) {
-    if (mounted) setState(() => _status = 'PREPARING ${index + 1} OF $count');
-  }
-
-  Future<void> _attachFiles(UserIntent intent) => _attach(
-    intent,
-    'FILES',
-    () async => [
-      for (final picked
-          in await (widget.pickFiles ?? ref.read(phoneFilesProvider).pick)())
-        (
-          file: (
-            fileName: '${const Uuid().v4()}/${picked.name}',
-            body: FileBody.file(File(picked.path), picked.size),
-            image: picked.mime == 'image/png',
-          ),
-          queued: QueuedFile(name: picked.name, bytes: picked.size),
-        ),
-    ],
-  );
-
-  Future<void> _attach(
-    UserIntent intent,
-    String source,
-    Future<List<({PasteFile file, QueuedFile queued})>> Function() pick,
-  ) async {
-    if (_busy) return;
-    final action = UserAction(intent);
-    setState(() {
-      _busy = true;
-      _status = 'READING $source';
-      _queue = const [];
-    });
-    final List<({PasteFile file, QueuedFile queued})> picked;
-    try {
-      picked = await pick();
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _status = '$source · $error';
-        });
-      }
-      return;
-    }
-    if (picked.isEmpty) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _status = null;
-        });
-      }
-      return;
-    }
-    if (!mounted) return;
-    final items = [for (final p in picked) AttachItem(bytes: p.queued.bytes)];
-    final stop = TransferStop();
-    final job = ref
-        .read(transfersProvider)
-        .begin(
-          verb: 'ATTACHING',
-          host: widget.session.host.name,
-          files: [for (final p in picked) p.queued],
-          stop: stop,
-        );
-    setState(() {
-      _status = 'ATTACHING 1 OF ${picked.length}';
-      _queue = [for (final p in picked) p.queued];
-      _items = items;
-    });
-    final last = await pasteFiles(
-      store: ref.read(shellSessionsProvider),
-      session: widget.session,
-      files: [
-        for (final p in picked)
+  ) => _closeAfter(
+    _attachments.attach(
+      intent,
+      source,
+      () async => [
+        for (final photo in await pick(context, _attachments.preparing))
           (
-            fileName: p.file.fileName,
-            body: p.file.body.stoppedBy(stop),
-            image: p.file.image,
+            file: (
+              fileName: freshPngName(),
+              body: FileBody.bytes(photo),
+              image: true,
+            ),
+            queued: QueuedFile(name: '', bytes: photo.length, thumb: photo),
           ),
       ],
-      action: action,
-      before: (i) async {
-        if (!mounted || stop.stopped) return false;
-        setState(() => _status = 'ATTACHING ${i + 1} OF ${picked.length}');
-        if (i > 0) await Future<void>.delayed(attachGap);
-        return mounted;
-      },
-      onItem: (index, item) {
-        job.report(index, item);
-        if (mounted) setState(() => items[index] = item);
-      },
-    ).whenComplete(job.end);
-    await _finish(last, count: picked.length);
-  }
+    ),
+  );
 
-  /// The last result on the sheet, then the sheet goes — unless it failed, which is left
-  /// where the user can read it.
-  Future<void> _finish(PasteResult result, {int count = 1}) async {
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _status = count > 1 && result.outcome != PasteOutcome.failed
-          ? '${result.label} · $count'
-          : result.line;
-    });
-    if (result.outcome == PasteOutcome.failed) return;
+  Future<void> _attachFiles(UserIntent intent) => _closeAfter(
+    _attachments.attach(
+      intent,
+      'FILES',
+      () async => [
+        for (final picked
+            in await (widget.pickFiles ?? ref.read(phoneFilesProvider).pick)())
+          (
+            file: (
+              fileName: '${const Uuid().v4()}/${picked.name}',
+              body: FileBody.file(File(picked.path), picked.size),
+              image: picked.mime == 'image/png',
+            ),
+            queued: QueuedFile(name: picked.name, bytes: picked.size),
+          ),
+      ],
+    ),
+  );
+
+  /// A failure is left where the user can read it.
+  Future<void> _closeAfter(Future<bool> attached) async {
+    if (!await attached) return;
     await Future<void>.delayed(attachSheetLinger);
     if (mounted) Navigator.of(context).pop();
   }
@@ -249,7 +151,7 @@ class _AttachSheetState extends ConsumerState<_AttachSheet> {
   Widget build(BuildContext context) {
     final clips = ref.watch(clipStoreProvider);
     return ListenableBuilder(
-      listenable: clips,
+      listenable: Listenable.merge([clips, _attachments]),
       builder: (context, _) {
         final held = clips.clips;
         return PanelSheetBody(
@@ -317,34 +219,35 @@ class _AttachSheetState extends ConsumerState<_AttachSheet> {
                       key: ValueKey('clip-${clip.id}'),
                       clip: clip,
                       onTap: UserIntent.onGesture(
-                        (intent) => _attachHeld(intent, clip),
+                        (intent) =>
+                            _closeAfter(_attachments.attachClip(intent, clip)),
                       ),
                       onRemove: () => clips.remove(clip),
                     ),
                 ],
               ),
-            if (_status != null) ...[
+            if (_attachments.status case final status?) ...[
               const SheetRule(),
               Row(
                 children: [
-                  if (_busy) ...[
+                  if (_attachments.busy) ...[
                     const DotSpinner(),
                     const SizedBox(width: Spacing.md),
                   ],
                   Expanded(
                     child: Text(
-                      _status!,
+                      status,
                       key: const ValueKey('attach-status'),
                       style: context.tokens.label,
                     ),
                   ),
                 ],
               ),
-              if (_queue.isNotEmpty) ...[
+              if (_attachments.queue.isNotEmpty) ...[
                 const SizedBox(height: Spacing.sm),
                 TransferQueue(
-                  files: _queue,
-                  items: _items,
+                  files: _attachments.queue,
+                  items: _attachments.items,
                   keyPrefix: 'attach',
                 ),
               ],

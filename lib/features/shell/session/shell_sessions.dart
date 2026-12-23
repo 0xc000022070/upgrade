@@ -9,8 +9,7 @@ import 'package:flterm/flterm.dart';
 
 import 'package:upgrade/data/host_system.dart';
 import 'package:upgrade/features/shell/session/echo_prediction.dart';
-import 'package:upgrade/platform/herdr/agent_kind.dart';
-import 'package:upgrade/platform/herdr/agent_input.dart';
+import 'package:upgrade/features/shell/input/prompt.dart';
 import 'package:upgrade/application/hosts/host_providers.dart';
 import 'package:upgrade/platform/notifications/pin_alerts.dart';
 import 'package:upgrade/application/phone_linux.dart';
@@ -189,13 +188,6 @@ bool isViewReport(Uint8List bytes) {
 const shellReattachMarker = '\r\n\x1b[2m-- reattached --\x1b[0m\r\n';
 const shellRestoreMarker = '\r\n\x1b[2m-- session restored --\x1b[0m\r\n';
 
-bool clearsVoiceSendSuggestion(Uint8List bytes) => bytes.any(
-  (byte) => switch (byte) {
-    0x03 || 0x04 || 0x0a || 0x0d || 0x15 => true,
-    _ => false,
-  },
-);
-
 /// A tab that ends on it closes itself, and a tab that ends on anything else is put in
 /// front of the user.
 const shellCleanExit = 0;
@@ -344,95 +336,20 @@ class ShellSession extends ChangeNotifier {
 
   final programs = ProgramBoard();
 
-  bool voiceSendSuggested = false;
-  final agentInput = AgentInputActivity();
-  bool typedSendReady = false;
-  AgentKind? probedAgent;
-  bool engineForegroundKnown = false;
-  AgentKind? engineAgent;
-  Timer? _agentInputTimer;
-  var _agentInputEpoch = 0;
-  var _agentProbeInFlight = false;
+  late final prompt = Prompt(
+    seat: () => switch (connection) {
+      final connection? when !_retired && state is ShellLive => (
+        connection: connection,
+        mark: mark,
+        pane: pane,
+        host: host.name,
+      ),
+      _ => null,
+    },
+    onChange: changed,
+  );
 
   StreamSubscription<String>? _foregroundProcesses;
-
-  void setEngineForeground(AgentKind? agent) {
-    if (engineForegroundKnown && engineAgent?.name == agent?.name) return;
-    engineForegroundKnown = true;
-    engineAgent = agent;
-    changed();
-  }
-
-  void quiesce() {
-    voiceSendSuggested = false;
-    clearAgentInput();
-    clearEngineForeground();
-  }
-
-  void clearEngineForeground() {
-    if (!engineForegroundKnown && engineAgent == null) return;
-    engineForegroundKnown = false;
-    engineAgent = null;
-    changed();
-  }
-
-  int get agentInputRevision => _agentInputEpoch;
-
-  void observeAgentInput(
-    Uint8List bytes,
-    Future<AgentKind?> Function()? probe,
-  ) {
-    final wasReady = typedSendReady || probedAgent != null;
-    _agentInputTimer?.cancel();
-    _agentInputEpoch++;
-    agentInput.observe(bytes);
-    typedSendReady = false;
-    probedAgent = null;
-    if (agentInput.hasText && state is ShellLive) {
-      final epoch = _agentInputEpoch;
-      _agentInputTimer = Timer(agentInputPause, () {
-        if (_retired || state is! ShellLive || epoch != _agentInputEpoch) {
-          return;
-        }
-        typedSendReady = true;
-        changed();
-        if (probe != null) unawaited(_probeAgentInput(probe));
-      });
-    }
-    if (wasReady) changed();
-  }
-
-  Future<void> _probeAgentInput(Future<AgentKind?> Function() probe) async {
-    if (_agentProbeInFlight) return;
-    _agentProbeInFlight = true;
-    try {
-      while (!_retired &&
-          state is ShellLive &&
-          typedSendReady &&
-          agentInput.hasText) {
-        final epoch = _agentInputEpoch;
-        final agent = await probe();
-        if (_retired || state is! ShellLive) return;
-        if (epoch != _agentInputEpoch) continue;
-        probedAgent = agent;
-        changed();
-        return;
-      }
-    } finally {
-      _agentProbeInFlight = false;
-    }
-  }
-
-  void clearAgentInput() {
-    final wasReady = typedSendReady || probedAgent != null;
-    _agentInputTimer?.cancel();
-    _agentInputTimer = null;
-    _agentInputEpoch++;
-    agentInput.clear();
-    typedSendReady = false;
-    probedAgent = null;
-    if (wasReady) changed();
-  }
 
   /// Set by the OSC, cleared by the answer, by `done`, and by the link going: a request
   /// outlives none of the connection it arrived on.
@@ -629,11 +546,10 @@ class ShellSession extends ChangeNotifier {
   void dispose() {
     if (_retired) return;
     _retired = true;
-    clearAgentInput();
+    prompt.dispose();
     echo.dispose();
     unawaited(_foregroundProcesses?.cancel());
     _foregroundProcesses = null;
-    clearEngineForeground();
     _save?.cancel();
     focusNode.dispose();
     scrollController.dispose();
@@ -924,42 +840,6 @@ class ShellSessions extends ChangeNotifier {
     }
     return answer;
   }
-
-  Future<AgentKind?> agentFromHost(ShellSession session) async {
-    final connection = session.connection;
-    if (connection == null || session.state is! ShellLive) return null;
-    if (connection.transport == ShellTransport.engine &&
-        session.engineForegroundKnown) {
-      return session.engineAgent;
-    }
-    final agent = await _queries(session, connection).foreground(session.mark);
-    return _stillOn(session, connection) ? agent : null;
-  }
-
-  Future<AgentKind?> agentUnderHerdr(ShellSession session) async {
-    final connection = session.connection;
-    if (connection == null || session.state is! ShellLive) return null;
-    final queries = _queries(session, connection);
-    final herdr = (await queries.place(session.mark))?.herdrSession;
-    if (herdr == null) return null;
-    final agent = await queries.focusedPaneAgent(herdr);
-    return _stillOn(session, connection) ? agent : null;
-  }
-
-  Future<AgentKind?> agentFromPane(ShellSession session) async {
-    final connection = session.connection;
-    final pane = session.pane;
-    if (connection == null || pane == null || session.state is! ShellLive) {
-      return null;
-    }
-    final agent = await _queries(session, connection).paneAgent(pane);
-    return _stillOn(session, connection) && session.pane == pane ? agent : null;
-  }
-
-  bool _stillOn(ShellSession session, ShellConnection connection) =>
-      !session.retired &&
-      session.state is ShellLive &&
-      identical(session.connection, connection);
 
   HostQueries _queries(ShellSession session, ShellConnection connection) =>
       HostQueries(connection.channels, host: session.host.name);
@@ -1564,23 +1444,16 @@ class ShellSessions extends ChangeNotifier {
     }
   }
 
+  Future<void> submit(ShellSession session) async {
+    if (await session.prompt.confirm()) send(session, returnKey);
+  }
+
   /// The armed set is spent here and nowhere else, at the single point every byte passes
   /// through, so the bar's own keys and the characters the IME types straight into the
   /// terminal count the same.
   void send(ShellSession session, Uint8List bytes) {
     if (bytes.isNotEmpty) {
-      if (session.state is ShellLive && session.connection != null) {
-        session.observeAgentInput(
-          bytes,
-          session.pane == null ? () => agentFromHost(session) : null,
-        );
-      } else {
-        session.clearAgentInput();
-      }
-      if (session.voiceSendSuggested && clearsVoiceSendSuggestion(bytes)) {
-        session.voiceSendSuggested = false;
-        session.changed();
-      }
+      session.prompt.observe(bytes);
       // A key is not a read: the bar's bytes never pass the view, so a shell asked
       // for something from up in the scrollback would answer off the screen.
       session.followTail();
@@ -1791,7 +1664,7 @@ class ShellSessions extends ChangeNotifier {
       unawaited(session._foregroundProcesses?.cancel());
       session._foregroundProcesses = null;
       session.connection = connection;
-      session.clearEngineForeground();
+      session.prompt.foreground(null);
       session._detail = null;
       session.clipboard = null;
       session._probing = null;
@@ -1876,12 +1749,12 @@ class ShellSessions extends ChangeNotifier {
       session._foregroundProcesses = connection.foregroundProcesses.listen(
         (processes) {
           if (identical(session.connection, connection)) {
-            session.setEngineForeground(foregroundAgent(processes));
+            session.prompt.foreground(processes);
           }
         },
         onError: (Object _) {
           if (identical(session.connection, connection)) {
-            session.clearEngineForeground();
+            session.prompt.foreground(null);
           }
         },
       );
@@ -1977,7 +1850,9 @@ class ShellSessions extends ChangeNotifier {
       session.disarm();
       session.state = ShellExited(code);
       _programs(session.programs.ended());
-      session.quiesce();
+      session.prompt
+        ..leave()
+        ..foreground(null);
       pinsFor(session.host.id)._set(session, null);
       // Every other code is the shell saying something went wrong, so that tab stays
       // for its output to be read.
@@ -2012,8 +1887,7 @@ class ShellSessions extends ChangeNotifier {
     if (current.runtimeType == next.runtimeType) return;
     session.state = next;
     if (next is! ShellLive) {
-      session.voiceSendSuggested = false;
-      session.clearAgentInput();
+      session.prompt.leave();
     }
     session.changed();
   }
@@ -2030,7 +1904,9 @@ class ShellSessions extends ChangeNotifier {
   ]) {
     if (!attempt.isCurrent) return;
     final retry = dialFailed ?? session.connection?.ended?.reconnect;
-    session.quiesce();
+    session.prompt
+      ..leave()
+      ..foreground(null);
     session._unwatch();
     _releasePin(session);
     final kind = error is HostFailure && shellFailureKinds.contains(error.kind)
@@ -2339,8 +2215,9 @@ class ShellSessions extends ChangeNotifier {
     HostFailureKind kind,
   ) {
     session.state = ShellDropped(attempt, kind: kind, detail: session._detail);
-    session.clearAgentInput();
-    session.clearEngineForeground();
+    session.prompt
+      ..leave()
+      ..foreground(null);
     session.changed();
     final step = shellReconnectDelays[attempt - 1];
     _arm(

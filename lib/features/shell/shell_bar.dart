@@ -12,6 +12,7 @@ import 'package:upgrade/platform/shell/strip_bytes.dart';
 import 'package:upgrade/platform/vnc/arming.dart';
 import 'package:upgrade/platform/vnc/keysyms.dart';
 import 'package:upgrade/features/screen/modifier_cell.dart';
+import 'package:upgrade/features/shell/input/dictation.dart';
 import 'package:upgrade/features/shell/input/shell_voice.dart';
 
 const _stickKeysyms = {

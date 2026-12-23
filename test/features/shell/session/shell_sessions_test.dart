@@ -486,21 +486,21 @@ void main() {
       final session = sessions.open(intent: testIntent(), _pine)!;
       await _settle();
 
-      session.voiceSendSuggested = true;
+      session.prompt.landed();
       sessions.send(session, Uint8List.fromList([0x61]));
-      expect(session.voiceSendSuggested, isTrue);
+      expect(session.prompt.offersSend, isTrue);
 
       sessions.send(session, Uint8List.fromList([0x0d]));
-      expect(session.voiceSendSuggested, isFalse);
+      expect(session.prompt.offersSend, isFalse);
       expect(transport.opened.single.writes.last, [0x0d]);
 
-      session.voiceSendSuggested = true;
+      session.prompt.landed();
       sessions.send(session, Uint8List.fromList([0x03]));
-      expect(session.voiceSendSuggested, isFalse);
+      expect(session.prompt.offersSend, isFalse);
 
-      session.voiceSendSuggested = true;
+      session.prompt.landed();
       sessions.send(session, Uint8List.fromList([0x15]));
-      expect(session.voiceSendSuggested, isFalse);
+      expect(session.prompt.offersSend, isFalse);
     },
   );
 
@@ -1589,11 +1589,11 @@ void main() {
       final session = sessions.open(intent: testIntent(), _pine)!;
       await _pumpDial(tester);
 
-      session.voiceSendSuggested = true;
+      session.prompt.landed();
       transport.opened.single.setHealth(ShellConnectionHealth.reconnecting);
       await tester.pump();
       expect(session.state, isA<ShellReconnecting>());
-      expect(session.voiceSendSuggested, isFalse);
+      expect(session.prompt.offersSend, isFalse);
 
       transport.opened.single.setHealth(ShellConnectionHealth.disconnected);
       await tester.pump();

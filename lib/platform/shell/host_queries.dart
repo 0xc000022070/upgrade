@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:upgrade/platform/herdr/agent_input.dart';
 import 'package:upgrade/platform/herdr/agent_kind.dart';
 import 'package:upgrade/platform/notifications/pin_alerts.dart';
 import 'package:upgrade/platform/herdr/herdr_client.dart';
@@ -43,14 +42,11 @@ class HostQueries {
     return out == null ? null : HerdrClient.parseFocusedAgent(out);
   }
 
-  Future<AgentKind?> foreground(String mark) async {
-    final out = await _ask(
-      'foreground probe',
-      shellForegroundProcessProbe(mark),
-      timeout: agentProbeDeadline,
-    );
-    return out == null ? null : foregroundAgent(out);
-  }
+  Future<String?> foreground(String mark) => _ask(
+    'foreground probe',
+    shellForegroundProcessProbe(mark),
+    timeout: agentProbeDeadline,
+  );
 
   Future<AgentKind?> paneAgent(PaneRef pane) async {
     try {

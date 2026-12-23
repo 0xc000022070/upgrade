@@ -21,6 +21,12 @@ AgentKind? foregroundAgent(String processes) {
   return null;
 }
 
+bool mayBeHerdr(String processes) =>
+    processes.trim().isEmpty ||
+    const LineSplitter()
+        .convert(processes)
+        .any((line) => line.split('\t').first.split('/').last == 'herdr');
+
 class AgentInputActivity {
   final _characters = <bool>[];
   var _nonBlank = 0;

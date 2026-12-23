@@ -54,6 +54,14 @@ void main() {
     );
   });
 
+  test('herdr is suspected by name, or when nothing is named', () {
+    expect(mayBeHerdr(''), isTrue);
+    expect(mayBeHerdr('herdr\t/usr/bin/herdr\t\n'), isTrue);
+    expect(mayBeHerdr('/opt/bin/herdr\t/opt/bin/herdr\t\n'), isTrue);
+    expect(mayBeHerdr('zsh\t/usr/bin/zsh\t\n'), isFalse);
+    expect(mayBeHerdr('vim\t/usr/bin/vim\therdr.md\n'), isFalse);
+  });
+
   test('typed input clears after deletion, submit, and uncertain edits', () {
     final input = AgentInputActivity();
     input.observe(_bytes('á '));

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'package:upgrade/platform/herdr/agent_input.dart';
 import 'package:upgrade/application/agents/agents.dart';
 import 'package:upgrade/features/shell/host_shell_screen.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
+import 'package:upgrade/platform/shell/remote_shell.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
 import 'package:upgrade/platform/herdr/herdr_client.dart';
 import 'package:flterm/flterm.dart';
@@ -85,7 +87,6 @@ void main() {
     final connection = transport.opened.single;
     connection.emitForeground('codex\t/usr/bin/codex\t\n');
     await tester.pump();
-    expect(session.engineForegroundKnown, isTrue);
 
     session.terminal.sendText('check this');
     await tester.pump(agentInputPause);
@@ -96,10 +97,7 @@ void main() {
     connection.emitForeground('');
     await tester.pump();
     await tester.pump();
-    expect(session.engineForegroundKnown, isTrue);
-    expect(session.engineAgent, isNull);
     expect(find.byKey(const ValueKey('bar-send')), findsNothing);
-    session.clearAgentInput();
     await unmount(tester);
   });
 
@@ -137,7 +135,6 @@ void main() {
     await tester.pump();
     connection.setHealth(ShellConnectionHealth.connected);
     await tester.pump();
-    expect(session.engineForegroundKnown, isTrue);
 
     session.terminal.sendText('check this');
     await tester.pump(agentInputPause);
@@ -147,26 +144,77 @@ void main() {
     await unmount(tester);
   });
 
-  testWidgets('a Herdr pane does not start agent polling for SEND', (
-    tester,
-  ) async {
+  for (final transported in [ShellTransport.ssh, ShellTransport.engine]) {
+    testWidgets('typed input to an agent under herdr offers SEND over '
+        '${transported.name}', (tester) async {
+      final transport = FakeShellTransport()..transport = transported;
+      final sessions = fakeShellSessions(transport);
+      await tester.pumpWidget(app(sessions));
+      await ready(tester);
+      final session = sessions.activeFor(pine.id)!;
+      var agent = 'claude';
+      final connection = transport.opened.single
+        ..answer = (command, _) => ExecResult(
+          exitCode: 0,
+          stdout: Uint8List.fromList(
+            utf8.encode(switch (command) {
+              _ when command == shellForegroundProcessProbe(session.mark) =>
+                'herdr\t/usr/bin/herdr\t\n',
+              _ when command == shellCwdProbe(session.mark) =>
+                '/home/alex\nhub\n',
+              _ when command == HerdrCommands.panes('hub') =>
+                '{"result":{"panes":[{"pane_id":"p1","focused":true,'
+                    '"agent":"$agent"}]}}',
+              _ => '',
+            }),
+          ),
+          stderr: Uint8List(0),
+        );
+
+      if (transported == ShellTransport.engine) connection.emitForeground('');
+      session.terminal.sendText('check this');
+      await tester.pump(agentInputPause);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('bar-send')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('bar-send')));
+      await tester.pump();
+      expect(connection.writes.last, [0x0d]);
+
+      agent = 'codex';
+      session.terminal.sendText('and this');
+      await tester.pump(agentInputPause);
+      await tester.pump();
+      agent = '';
+      final before = connection.writes.length;
+      await tester.tap(find.byKey(const ValueKey('bar-send')));
+      await tester.pump();
+      expect(connection.writes.length, before);
+      expect(find.byKey(const ValueKey('bar-send')), findsNothing);
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('a Herdr pane offers SEND with no agent polling', (tester) async {
+    const pane = (session: 'lab', pane: 'wQ:p2');
     final transport = FakeShellTransport();
     final sessions = fakeShellSessions(transport);
     await tester.pumpWidget(app(sessions));
     await ready(tester);
-    final session = sessions.activeFor(pine.id)!
-      ..pane = (session: 'development', pane: 'p1');
+    final session = sessions.activeFor(pine.id)!..pane = pane;
     final container = ProviderScope.containerOf(
       tester.element(find.byType(HostShellRoute)),
     );
-    expect(container.exists(agentsFeedProvider), isFalse);
+    final connection = transport.opened.single
+      ..answerWith(
+        File('test/fixtures/herdr_agent_list.json').readAsStringSync(),
+      );
 
     session.terminal.sendText('check this');
     await tester.pump(agentInputPause);
     await tester.pump();
-    expect(find.byKey(const ValueKey('bar-send')), findsNothing);
+    expect(find.byKey(const ValueKey('bar-send')), findsOneWidget);
+    expect(connection.timedProbes, [HerdrCommands.agents(pane.session)]);
     expect(container.exists(agentsFeedProvider), isFalse);
-    expect(transport.opened.single.timedProbes, isEmpty);
     await unmount(tester);
   });
 
@@ -174,45 +222,19 @@ void main() {
     const pane = (session: 'lab', pane: 'wQ:p2');
     final response = File('test/fixtures/herdr_agent_list.json')
         .readAsStringSync();
-    final agents = HerdrClient.parseCliAgentList(
-      response,
-      session: pane.session,
-    );
     final transport = FakeShellTransport();
     final sessions = fakeShellSessions(transport);
-    await tester.pumpWidget(
-      app(
-        sessions,
-        overrides: [
-          agentsFeedProvider.overrideWith(
-            (ref) => Stream.value(
-              AgentPanelState([
-                HostOutcome(
-                  host: pine,
-                  agents: agents,
-                  lastGoodAt: DateTime.now(),
-                ),
-              ]),
-            ),
-          ),
-        ],
-      ),
-    );
+    await tester.pumpWidget(app(sessions));
     await ready(tester);
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(HostShellRoute)),
-    );
-    container.listen(agentsFeedProvider, (_, _) {});
-    await tester.pump();
     final session = sessions.activeFor(pine.id)!..pane = pane;
-    final connection = transport.opened.single
-      ..answerWith('{"result":{"type":"agent_list","agents":[]}}');
+    final connection = transport.opened.single..answerWith(response);
 
     session.terminal.sendText('check this');
     await tester.pump(agentInputPause);
     await tester.pump();
     expect(find.byKey(const ValueKey('bar-send')), findsOneWidget);
     final before = connection.writes.length;
+    connection.answerWith('{"result":{"type":"agent_list","agents":[]}}');
     await tester.tap(find.byKey(const ValueKey('bar-send')));
     await tester.pump();
     expect(connection.writes.length, before);
@@ -264,6 +286,7 @@ void main() {
       ..answerWith('codex\t/nix/store/codex/bin/.codex-wrapped\t\n');
 
     session.terminal.sendText('check this');
+    session.prompt.landed();
     await tester.pump(agentInputPause);
     await tester.pump();
     expect(find.byKey(const ValueKey('bar-send')), findsOneWidget);
@@ -312,9 +335,9 @@ void main() {
     await tester.pump();
 
     expect(connection.writes.length, writes);
-    expect(session.agentInput.hasText, isTrue);
-    session.clearAgentInput();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(agentInputPause);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('bar-send')), findsOneWidget);
     await unmount(tester);
   });
 

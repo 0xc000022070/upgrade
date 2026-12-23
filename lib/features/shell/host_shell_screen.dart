@@ -7,12 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:upgrade/data/pinned_host_key.dart';
-import 'package:upgrade/application/agents/agents.dart';
 import 'package:upgrade/application/claude_voice.dart';
 import 'package:upgrade/platform/voice/mic_relay.dart';
 import 'package:upgrade/application/hosts/host_providers.dart';
 import 'package:upgrade/application/shell/bar_layout.dart';
-import 'package:upgrade/platform/herdr/agent_kind.dart';
 import 'package:upgrade/application/drops/clips.dart';
 import 'package:upgrade/platform/notifications/pin_alerts.dart';
 import 'package:upgrade/application/providers.dart';
@@ -44,6 +42,8 @@ import 'package:upgrade/features/shell/shell_bar.dart';
 import 'package:upgrade/features/shell/shell_header.dart';
 import 'package:upgrade/features/shell/sheets/launch_picker_sheet.dart';
 import 'package:upgrade/features/shell/sheets/pin_sheet.dart';
+import 'package:upgrade/features/shell/input/dictation.dart';
+import 'package:upgrade/features/shell/input/prompt.dart';
 import 'package:upgrade/features/shell/input/shell_search.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:upgrade/features/shell/shell_terminal.dart';
@@ -217,8 +217,6 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
 
   @override
   void dispose() {
-    _voiceSendSuggestionTimer?.cancel();
-    _voiceSendSuggestion?.voiceSendSuggested = false;
     _follower.dispose();
     _view.dispose();
     _store.removeListener(_rebuild);
@@ -245,19 +243,13 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
   var _claudeVoice = false;
 
   Future<MicRelay?> _claudeRelay(ShellSession session) async {
-    final agent = session.pane == null
-        ? await _store.agentFromHost(session) ??
-              await _store.agentUnderHerdr(session)
-        : await _store.agentFromPane(session);
+    final agent = await session.prompt.agent();
     if (agent?.name != 'claude' || !mounted) return null;
     return ref.read(micRelayOpenerProvider)(session.host);
   }
 
   final _voiceLanding = GlitchController();
 
-  ShellSession? _voiceSendSuggestion;
-  Timer? _voiceSendSuggestionTimer;
-  final _checkingTypedSend = <ShellSession>{};
   ShellSession? _sendOnLanding;
 
   var _searching = false;
@@ -285,103 +277,18 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
     final send = _sendOnLanding == session;
     _sendOnLanding = null;
     if (session.state is! ShellLive || _dictation.failed) return;
-    if (!send) return _suggestVoiceSend(session);
-    _store.send(session, Uint8List.fromList(const [0x0d]));
+    if (!send) return session.prompt.landed();
+    _store.send(session, returnKey);
   }
 
-  void _suggestVoiceSend(ShellSession session) {
-    if (_voiceSendSuggestion case final previous?) {
-      previous.voiceSendSuggested = false;
-    }
-    _voiceSendSuggestionTimer?.cancel();
-    _voiceSendSuggestion = session;
-    session.voiceSendSuggested = true;
-    _voiceSendSuggestionTimer = Timer(const Duration(seconds: 30), () {
-      if (!mounted || _voiceSendSuggestion != session) return;
-      session.voiceSendSuggested = false;
-      _voiceSendSuggestionTimer = null;
-      setState(() => _voiceSendSuggestion = null);
-    });
-    if (mounted) setState(() {});
-  }
-
-  void _clearVoiceSendSuggestion(ShellSession session) {
-    if (_voiceSendSuggestion != session) return;
-    _voiceSendSuggestionTimer?.cancel();
-    _voiceSendSuggestionTimer = null;
-    session.voiceSendSuggested = false;
-    setState(() => _voiceSendSuggestion = null);
-  }
-
-  AgentKind? _typedAgent(ShellSession session) {
-    if (!session.typedSendReady || !session.agentInput.hasText) return null;
-    if (session.pane != null) {
-      return paneAgent(session, _freshAgentsOn(session.host));
-    }
-    if (session.connection?.transport == ShellTransport.engine &&
-        session.engineForegroundKnown) {
-      return session.engineAgent;
-    }
-    return session.probedAgent;
-  }
-
-  Future<void> _onSendSuggestion(ShellSession session) async {
-    if (_dictation.hearing) {
-      if (!_dictation.claudeHears || _dictation.session != session) return;
-      _sendOnLanding = session;
-      _dictation.done();
+  void _onSend(ShellSession session) {
+    if (!_dictation.hearing) {
+      unawaited(_store.submit(session));
       return;
     }
-    if (session.state is! ShellLive) return;
-    final typed = _typedAgent(session);
-    if (typed != null) {
-      if (!_checkingTypedSend.add(session)) return;
-      final revision = session.agentInputRevision;
-      final connection = session.connection;
-      setState(() {});
-      try {
-        final current = session.pane == null
-            ? await _store.agentFromHost(session)
-            : await _store.agentFromPane(session);
-        if (!mounted ||
-            session.state is! ShellLive ||
-            !identical(session.connection, connection) ||
-            session.agentInputRevision != revision) {
-          return;
-        }
-        if (current?.name != typed.name || !session.agentInput.hasText) {
-          session.clearAgentInput();
-          return;
-        }
-        session.clearAgentInput();
-        _clearVoiceSendSuggestion(session);
-        _store.send(session, Uint8List.fromList(const [0x0d]));
-      } finally {
-        _checkingTypedSend.remove(session);
-        if (mounted) setState(() {});
-      }
-      return;
-    }
-    if (_voiceSendSuggestion == session && session.voiceSendSuggested) {
-      _clearVoiceSendSuggestion(session);
-      _store.send(session, Uint8List.fromList(const [0x0d]));
-    }
-  }
-
-  Iterable<AgentSnapshot> _freshAgentsOn(Host host) sync* {
-    if (!ref.exists(agentsFeedProvider)) return;
-    final state = ref.read(agentsFeedProvider).value;
-    if (state == null) return;
-    final now = DateTime.now();
-    for (final outcome in state.outcomes) {
-      final at = outcome.lastGoodAt;
-      if (outcome.host.id == host.id &&
-          outcome.ok &&
-          at != null &&
-          now.difference(at) <= const Duration(seconds: 15)) {
-        yield* outcome.agents;
-      }
-    }
+    if (!_dictation.claudeHears || _dictation.session != session) return;
+    _sendOnLanding = session;
+    _dictation.done();
   }
 
   void _onView() {
@@ -637,13 +544,6 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
     }
   }
 
-  void _onBytes(ShellSession session, Uint8List bytes) {
-    if (clearsVoiceSendSuggestion(bytes)) {
-      _clearVoiceSendSuggestion(session);
-    }
-    _store.send(session, bytes);
-  }
-
   void _onSelect(Host host, ShellSession session) {
     if (host.id == widget.host.id) {
       _store.activate(host.id, session);
@@ -879,7 +779,6 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
   @override
   Widget build(BuildContext context) {
     final store = ref.watch(shellSessionsProvider);
-    if (ref.exists(agentsFeedProvider)) ref.watch(agentsFeedProvider);
     final persisted =
         ref.watch(shellFontSizeProvider).value ?? shellFontSizeDefault;
     // The pinched size is let go the moment the row says the same thing, so a
@@ -1060,7 +959,7 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                         repeat: repeat,
                         locked: locked,
                       ),
-                      onBytes: (bytes) => _onBytes(active, bytes),
+                      onBytes: (bytes) => _store.send(active, bytes),
                       keyboardOpen: _keyboardUp(active),
                       onKeyboard: () => _onKeyboard(active),
                       clipCount: _clips.count,
@@ -1081,13 +980,8 @@ class _HostShellRouteState extends ConsumerState<HostShellRoute> {
                       onSend:
                           (_dictation.claudeHears &&
                                   _dictation.session == active) ||
-                              !_dictation.hearing &&
-                                  active.state is ShellLive &&
-                                  !_checkingTypedSend.contains(active) &&
-                                  ((_voiceSendSuggestion == active &&
-                                          active.voiceSendSuggested) ||
-                                      _typedAgent(active) != null)
-                          ? () => unawaited(_onSendSuggestion(active))
+                              !_dictation.hearing && active.prompt.offersSend
+                          ? () => _onSend(active)
                           : null,
                     ),
                   ),
