@@ -74,19 +74,20 @@ class FakeDeviceLink implements DeviceLink {
   FakeDeviceLink(this.devices);
 
   List<HostDevice> devices;
+  List<String> failures = const [];
   Object? listError;
   Completer<List<HostDevice>>? listing;
   final commands = <String>[];
   final frameStreams = <StreamController<DeviceFrame>>[];
 
   @override
-  Future<List<HostDevice>> list() async {
+  Future<DeviceListing> list() async {
     if (listing case final held?) {
       listing = null;
-      return held.future;
+      return (devices: await held.future, failures: failures);
     }
     if (listError case final error?) throw error;
-    return devices;
+    return (devices: devices, failures: failures);
   }
 
   @override
@@ -100,7 +101,7 @@ class FakeDeviceLink implements DeviceLink {
   Future<void> run(String command) async => commands.add(command);
 
   final reads = <String>[];
-  final answers = <String, String>{};
+  final answers = <String, String>{_simsPart: '@end\n'};
   final held = <String, Completer<String>>{};
 
   @override
@@ -135,6 +136,7 @@ class FakeDeviceLink implements DeviceLink {
 
 const _bootPart = '-no-window';
 const _stoppedPart = 'emulator -list-avds';
+const _simsPart = 'simctl list devices -j';
 const _killPart = 'emu kill';
 const _avdDeletePart = 'avdmanager delete avd';
 
@@ -152,7 +154,8 @@ const _booted = HostDevice(
 
 FakeDeviceLink _hostLink([List<HostDevice> devices = const [_pixel]]) =>
     FakeDeviceLink(devices)
-      ..answers[_stoppedPart] = 'T A\nE Pixel_9\nT I\n@simctl\n$_sims\n';
+      ..answers[_stoppedPart] = 'T A\nE Pixel_9\n@end\n'
+      ..answers[_simsPart] = 'T I\n@simctl\n$_sims\n@end\n';
 
 Future<void> _openSheet(WidgetTester tester) async {
   if (find.byKey(_bubbleKey).evaluate().isNotEmpty) await _open(tester);
@@ -1806,11 +1809,58 @@ void main() {
     testWidgets('a host with neither tool says so and offers nothing', (
       tester,
     ) async {
-      final link = FakeDeviceLink(const [_pixel])..answers[_stoppedPart] = '';
+      final link = FakeDeviceLink(const [_pixel])
+        ..answers[_stoppedPart] = '@end\n';
       await _pump(tester, _opener(link));
       await _openSheet(tester);
       expect(find.text('no emulator or xcrun'), findsOneWidget);
       expect(find.byKey(const ValueKey('device-sheet-new')), findsNothing);
+    });
+
+    testWidgets('a host that never answers the sheet fails it in 30 s', (
+      tester,
+    ) async {
+      final link = _hostLink();
+      link.held[_stoppedPart] = Completer<String>();
+      link.held[_simsPart] = Completer<String>();
+      await _pump(tester, _opener(link));
+      await _openSheet(tester);
+      expect(find.textContaining('timed out'), findsNothing);
+      await tester.pump(DeviceCommands.listLimit);
+      await _settle(tester);
+      expect(find.textContaining('timed out'), findsOneWidget);
+    });
+
+    testWidgets('a hung emulator tool leaves the simulators on the sheet', (
+      tester,
+    ) async {
+      final link = _hostLink();
+      link.held[_stoppedPart] = Completer<String>();
+      await _pump(tester, _opener(link));
+      await _openSheet(tester);
+      await tester.pump(DeviceCommands.listLimit);
+      await _settle(tester);
+      expect(
+        find.byKey(const ValueKey('device-stopped-SIM-1')),
+        findsOneWidget,
+      );
+      expect(find.text('android: no answer in 30s'), findsOneWidget);
+      expect(find.byKey(const ValueKey('device-sheet-new')), findsOneWidget);
+    });
+
+    testWidgets('a tool that failed says so in the list, never NONE', (
+      tester,
+    ) async {
+      final link = FakeDeviceLink(const [])
+        ..failures = const ['adb: cannot connect to daemon'];
+      await _pump(tester, _opener(link));
+      await _open(tester);
+      expect(find.text('NONE'), findsNothing);
+      link.devices = const [_iphone];
+      await tester.tap(find.text('adb: cannot connect to daemon'));
+      await _settle(tester);
+      expect(find.text('iPhone 17 Pro'), findsOneWidget);
+      expect(find.text('adb: cannot connect to daemon'), findsOneWidget);
     });
 
     for (final cold in [false, true]) {
@@ -1933,7 +1983,7 @@ void main() {
       tester,
     ) async {
       final link = _hostLink()
-        ..answers[_stoppedPart] = 'T A\nE Pixel_9\nE Small\n'
+        ..answers[_stoppedPart] = 'T A\nE Pixel_9\nE Small\n@end\n'
         ..answers['Small'] = 'B emulator-5558\n';
       link.held['Pixel_9'] = Completer<String>();
       await _pump(tester, _opener(link));
@@ -2095,7 +2145,7 @@ void main() {
       const delete = ValueKey('device-delete-SIM-1');
       await _tapKey(tester, delete);
       expect(link.readsOf('simctl delete'), 0);
-      link.answers[_stoppedPart] = 'T A\nE Pixel_9\nT I\n';
+      link.answers[_simsPart] = 'T I\n@end\n';
       await _tapKey(tester, delete);
       await _settle(tester);
       expect(link.readsOf('simctl delete'), 1);
@@ -2167,7 +2217,8 @@ void main() {
       tester,
     ) async {
       final link = FakeDeviceLink(const [])
-        ..answers[_stoppedPart] = 'T I\n@simctl\n$_sims\n'
+        ..answers[_stoppedPart] = '@end\n'
+        ..answers[_simsPart] = 'T I\n@simctl\n$_sims\n@end\n'
         ..answers['list devicetypes'] =
             '@devicetypes\n{"devicetypes":['
             '{"identifier":"t1","name":"iPhone One"},'

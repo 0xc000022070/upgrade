@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:upgrade/platform/devices/device_link.dart';
+import 'package:upgrade/platform/ssh/host_failure.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _devices = File('test/fixtures/simctl/simctl_devices.json')
@@ -15,6 +16,7 @@ const _ios265 = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5';
 
 const _adb = r'''#!/bin/sh
 echo "adb $*" >>"$STATE/calls"
+[ -f "$STATE/adbfail" ] && { echo 'adb: cannot connect to daemon' >&2; exit 1; }
 case "$*" in
   devices|'devices -l')
     echo 'List of devices attached'
@@ -64,7 +66,10 @@ exit 0
 const _xcrun = r'''#!/bin/sh
 echo "xcrun $*" >>"$STATE/calls"
 case "$*" in
-  'simctl list devices -j') cat "$STATE/devices.json" ;;
+  'simctl list devices -j')
+    [ -f "$STATE/simfail" ] && { cat "$STATE/simfail" >&2; exit 1; }
+    cat "$STATE/devices.json"
+    ;;
   'simctl list devicetypes -j') cat "$STATE/types.json" ;;
   'simctl list runtimes -j') cat "$STATE/runtimes.json" ;;
   'simctl boot BAD') echo 'An error was encountered processing the command (domain=com.apple.CoreSimulatorService.ErrorDomain, code=405):' >&2; echo 'Unable to boot device in current state: Booted' >&2; exit 149 ;;
@@ -156,6 +161,31 @@ Future<_Host> _host({
   return host;
 }
 
+class _HostLink implements DeviceLink {
+  _HostLink(this.host);
+
+  final _Host host;
+
+  @override
+  Future<String> read(String command, {Duration? limit}) => host.run(command);
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<DeviceListing> _list(_Host host) async {
+  final (:answers, :failures) = await askTools(
+    _HostLink(host),
+    DeviceCommands.list,
+    parseDeviceList,
+  );
+  return (devices: [for (final found in answers) ...found], failures: failures);
+}
+
+Future<({List<StoppedListing> answers, List<String> failures})> _stopped(
+  _Host host,
+) => askTools(_HostLink(host), DeviceCommands.stopped, parseStoppedList);
+
 const _pixel = StoppedDevice(
   kind: DeviceKind.android,
   id: 'Pixel_9.api-36',
@@ -172,7 +202,7 @@ void main() {
           'noise\n'
           'A R5CT1234 Pixel 8\n'
           'A 0123ABCD\n'
-          '@simctl\n$_devices',
+          '@simctl\n$_devices\n@end\n',
         );
         expect(devices.map((device) => device.name), [
           'Pixel_9',
@@ -193,18 +223,32 @@ void main() {
 
     test('no simulator output lists none, a broken one throws', () {
       expect(
-        parseDeviceList('E emulator-5554 Pixel_9\n@simctl\n'),
+        parseDeviceList('E emulator-5554 Pixel_9\n@simctl\n\n@end\n'),
         hasLength(1),
       );
       expect(
-        () => parseDeviceList('@simctl\n{"devices": '),
+        () => parseDeviceList('@simctl\n{"devices": \n@end\n'),
         throwsFormatException,
       );
     });
 
+    test('a listing cut off anywhere fails instead of listing less', () {
+      final cutOff = throwsA(
+        isA<HostFailure>().having(
+          (failure) => failure.kind,
+          'kind',
+          HostFailureKind.streamClosed,
+        ),
+      );
+      for (final output in ['', 'E emulator-5554 Pixel_9\n', '@simctl\n']) {
+        expect(() => parseDeviceList(output), cutOff);
+        expect(() => parseStoppedList(output), cutOff);
+      }
+    });
+
     test('a stopped listing names its tools and every shut down device', () {
       final listing = parseStoppedList(
-        'T A\nE Pixel_9\nE Small.api-34\nT I\n@simctl\n$_devices',
+        'T A\nE Pixel_9\nE Small.api-34\nT I\n@simctl\n$_devices\n@end\n',
       );
       expect(listing.tools, {DeviceKind.android, DeviceKind.simulator});
       final names = listing.devices.map((device) => device.name).toList();
@@ -231,11 +275,12 @@ void main() {
   ]
 }}''';
       expect(
-        parseDeviceList('@simctl\n$json').single.name,
+        parseDeviceList('@simctl\n$json\n@end\n').single.name,
         'iPhone 17 Pro · iOS 27.0',
       );
       expect(
-        parseStoppedList('T I\n@simctl\n$json').devices.map((d) => d.name),
+        parseStoppedList('T I\n@simctl\n$json\n@end\n').devices
+            .map((d) => d.name),
         ['iPhone 17 Pro · iOS 26.5', 'iPhone Air'],
       );
     });
@@ -350,8 +395,10 @@ void main() {
 
     test('every script parses', () async {
       final scripts = [
-        DeviceCommands.list(),
-        DeviceCommands.stopped(),
+        for (final kind in DeviceKind.values) ...[
+          DeviceCommands.list(kind),
+          DeviceCommands.stopped(kind),
+        ],
         DeviceCommands.boot(_pixel, cold: true),
         DeviceCommands.boot(_pixel, cold: false),
         DeviceCommands.boot(
@@ -411,11 +458,16 @@ void main() {
             .file('avds')
             .writeAsString('Pixel_9\nSmall.api-34\nbad name\n');
         await host.file('up').writeAsString('Pixel_9');
-        final listing = parseStoppedList(
-          await host.run(DeviceCommands.stopped()),
+        final (:answers, :failures) = await _stopped(host);
+        expect(failures, isEmpty);
+        expect(
+          {for (final listing in answers) ...listing.tools},
+          {DeviceKind.android, DeviceKind.simulator},
         );
-        expect(listing.tools, {DeviceKind.android, DeviceKind.simulator});
-        final names = listing.devices.map((device) => device.name).toList();
+        final names = [
+          for (final listing in answers)
+            for (final device in listing.devices) device.name,
+        ];
         expect(names.first, 'Small.api-34');
         expect(names, isNot(contains('Pixel_9')));
         expect(names, isNot(contains('bad name')));
@@ -425,11 +477,58 @@ void main() {
 
     test('no emulator and no xcrun lists no tools', () async {
       final host = await _host(android: false);
-      final listing = parseStoppedList(
-        await host.run(DeviceCommands.stopped()),
+      final (:answers, :failures) = await _stopped(host);
+      expect(failures, isEmpty);
+      for (final listing in answers) {
+        expect(listing.tools, isEmpty);
+        expect(listing.devices, isEmpty);
+      }
+    });
+
+    test(
+      'a tool that fails says why and leaves the other one listed',
+      () async {
+        final host = await _host(ios: true);
+        await host.file('up').writeAsString('Pixel_9');
+        await host
+            .file('simfail')
+            .writeAsString('An error was encountered processing the command\n');
+        final sims = await _list(host);
+        expect(sims.devices.single.name, 'Pixel_9');
+        expect(sims.failures, [
+          'xcrun: An error was encountered processing the command',
+        ]);
+
+        await host.file('simfail').delete();
+        await host.file('adbfail').writeAsString('');
+        final android = await _list(host);
+        expect(android.devices, isNotEmpty);
+        expect(
+          android.devices.every((d) => d.kind == DeviceKind.simulator),
+          isTrue,
+        );
+        expect(android.failures, ['adb: cannot connect to daemon']);
+        await host.file('avds').writeAsString('Pixel_9\n');
+        final stopped = await _stopped(host);
+        expect(stopped.answers.first.devices.single.name, 'Pixel_9');
+        expect(stopped.failures, ['adb: cannot connect to daemon']);
+      },
+    );
+
+    test('a Mac with xcrun and no Xcode has no simulator tool', () async {
+      final host = await _host(ios: true);
+      await host
+          .file('simfail')
+          .writeAsString(
+            'xcrun: error: unable to find utility "simctl", not a developer tool or in PATH\n',
+          );
+      final (:devices, :failures) = await _list(host);
+      expect(devices, isEmpty);
+      expect(failures, isEmpty);
+      final output = await host.run(
+        DeviceCommands.stopped(DeviceKind.simulator),
       );
-      expect(listing.tools, isEmpty);
-      expect(listing.devices, isEmpty);
+      expect(parseStoppedList(output).tools, isEmpty);
     });
 
     test('the list names emulators by avd, falling back to getprop', () async {
@@ -437,7 +536,8 @@ void main() {
       await host.file('up').writeAsString('Pixel_9');
       await host.file('phys').writeAsString('');
       await host.file('noname').writeAsString('');
-      final devices = parseDeviceList(await host.run(DeviceCommands.list()));
+      final (:devices, :failures) = await _list(host);
+      expect(failures, isEmpty);
       expect(devices[0].avd, 'Pixel_9');
       expect(devices[0].id, 'emulator-5556');
       expect(devices[1].name, 'Pixel 8');

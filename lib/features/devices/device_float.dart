@@ -1178,14 +1178,16 @@ class _DeviceListState extends State<_DeviceList> {
           onTap: () => unawaited(group.refresh()),
         ),
       ],
-      DevicesListed() when shown.isEmpty && boots.isEmpty => [
-        _ListRow(
-          label: 'NONE',
-          color: tokens.textDisabled,
-          onTap: () => unawaited(group.refresh()),
-        ),
-      ],
-      DevicesListed() => [
+      DevicesListed(:final failures)
+          when shown.isEmpty && boots.isEmpty && failures.isEmpty =>
+        [
+          _ListRow(
+            label: 'NONE',
+            color: tokens.textDisabled,
+            onTap: () => unawaited(group.refresh()),
+          ),
+        ],
+      DevicesListed(:final failures) => [
         for (final device in shown)
           ...() {
             final key = '$hostId-${device.id}';
@@ -1247,6 +1249,12 @@ class _DeviceListState extends State<_DeviceList> {
               _ListRow(label: reason, color: tokens.warning),
             ],
           },
+        for (final failure in failures)
+          _ListRow(
+            label: failure,
+            color: tokens.warning,
+            onTap: () => unawaited(group.refresh()),
+          ),
       ],
     };
   }

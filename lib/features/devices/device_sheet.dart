@@ -120,7 +120,7 @@ class _DeviceSheetState extends State<_DeviceSheet> {
     if (listing == null) {
       return [ListRow(title: '…', titleColor: tokens.textDisabled)];
     }
-    if (listing.tools.isEmpty) {
+    if (listing.tools.isEmpty && listing.failures.isEmpty) {
       return [
         ListRow(
           title: ReasonLine.noDeviceTools.words,
@@ -129,15 +129,19 @@ class _DeviceSheetState extends State<_DeviceSheet> {
       ];
     }
     return [
-      if (listing.devices.isEmpty)
+      if (listing.devices.isEmpty && listing.failures.isEmpty)
         ListRow(title: 'NONE', titleColor: tokens.textDisabled),
       for (final device in listing.devices) _row(context, device),
-      const SizedBox(height: Spacing.md),
-      PanelTextAction(
-        key: const ValueKey('device-sheet-new'),
-        label: 'NEW',
-        onTap: () => setState(() => _making = true),
-      ),
+      for (final failure in listing.failures)
+        ListRow(title: failure, titleColor: tokens.warning),
+      if (listing.tools.isNotEmpty) ...[
+        const SizedBox(height: Spacing.md),
+        PanelTextAction(
+          key: const ValueKey('device-sheet-new'),
+          label: 'NEW',
+          onTap: () => setState(() => _making = true),
+        ),
+      ],
     ];
   }
 

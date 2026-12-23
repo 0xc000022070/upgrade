@@ -21,9 +21,10 @@ final class DevicesLoading extends DevicesPhase {
 }
 
 final class DevicesListed extends DevicesPhase {
-  const DevicesListed(this.devices);
+  const DevicesListed(this.devices, this.failures);
 
   final List<HostDevice> devices;
+  final List<String> failures;
 }
 
 final class DevicesFailed extends DevicesPhase {
@@ -131,19 +132,21 @@ class DevicesController extends ChangeNotifier {
   }
 
   Future<StoppedListing> stopped() async {
-    final listing = parseStoppedList(
-      await _onLink((link) => link.read(DeviceCommands.stopped())),
+    final (:answers, :failures) = await _onLink(
+      (link) => askTools(link, DeviceCommands.stopped, parseStoppedList),
     );
     final running = {
       for (final boot in _boots)
         if (boot is BootRunning) boot.device,
     };
     return StoppedListing(
-      tools: listing.tools,
+      tools: {for (final listing in answers) ...listing.tools},
       devices: [
-        for (final device in listing.devices)
-          if (!running.contains(device)) device,
+        for (final listing in answers)
+          for (final device in listing.devices)
+            if (!running.contains(device)) device,
       ],
+      failures: failures,
     );
   }
 
@@ -260,9 +263,9 @@ class DevicesController extends ChangeNotifier {
   Future<void> _relist() async {
     final attempt = _attempt;
     try {
-      final devices = await _onLink((link) => link.list());
+      final (:devices, :failures) = await _onLink((link) => link.list());
       if (_disposed || attempt != _attempt) return;
-      _phase = DevicesListed(devices);
+      _phase = DevicesListed(devices, failures);
       _boots.removeWhere(
         (boot) =>
             boot is BootFailed &&
@@ -284,9 +287,9 @@ class DevicesController extends ChangeNotifier {
     try {
       if (_live() == null && await _connect() == null) return;
       if (_disposed || attempt != _attempt) return;
-      final devices = await _onLink((link) => link.list());
+      final (:devices, :failures) = await _onLink((link) => link.list());
       if (_disposed || attempt != _attempt) return;
-      _phase = DevicesListed(devices);
+      _phase = DevicesListed(devices, failures);
       notifyListeners();
     } catch (error) {
       if (_disposed || attempt != _attempt) return;

@@ -159,8 +159,11 @@ void main() {
       link.frames(_pixel).listen((_) {}, onError: (_) {});
       unawaited(link.list().then((_) {}, onError: (_) {}));
       await pumpEventQueue();
-      expect(client.sessions, hasLength(2));
-      expect(uses, unorderedEquals([HostUse.deviceDock, HostUse.devices]));
+      expect(client.sessions, hasLength(3));
+      expect(
+        uses,
+        unorderedEquals([HostUse.deviceDock, HostUse.devices, HostUse.devices]),
+      );
 
       await link.close();
       await link.close();
@@ -178,13 +181,20 @@ void main() {
     'a listing ends its command and lets its lease go once it has answered',
     () async {
       final client = FakeRunClient(
-        (_) => (exitCode: 0, stdout: 'A emulator-5554 pixel\n', stderr: ''),
+        (command) => (
+          exitCode: 0,
+          stdout: command.contains('adb devices')
+              ? 'A emulator-5554 pixel\n\n@end\n'
+              : '\n@end\n',
+          stderr: '',
+        ),
       );
       final leases = <HostLease>[];
       final link = DeviceSsh.leasing((_) => _track(leases, client));
-      expect(await link.list(), [_pixel]);
-      expect(client.sessions.single.destroyed, 1);
-      expect(leases.single.closed, isTrue);
+      expect((await link.list()).devices, [_pixel]);
+      expect(client.sessions, hasLength(2));
+      expect(client.sessions.every((exec) => exec.destroyed == 1), isTrue);
+      expect(leases.every((lease) => lease.closed), isTrue);
     },
   );
 

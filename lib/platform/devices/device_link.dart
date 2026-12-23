@@ -42,9 +42,74 @@ class HostDevice {
   int get hashCode => Object.hash(kind, id);
 }
 
+const _listEnd = '@end';
+
+/// A session that dies mid-script ends its output like one that finished, so the script
+/// says when it is done: without that, half a listing reads as a host with no devices.
+List<String> _wholeListing(String output) {
+  final lines = const LineSplitter().convert(output.trimRight());
+  if (lines.isEmpty || lines.removeLast() != _listEnd) {
+    throw const HostFailure.streamClosed('listing cut off');
+  }
+  return lines;
+}
+
+typedef DeviceListing = ({List<HostDevice> devices, List<String> failures});
+
+String _toolLine(String tool, String message) =>
+    message.startsWith('$tool:') ? message : '$tool: $message';
+
+List<String> parseToolFailures(String output) => [
+  for (final match in RegExp(
+    r'^X (\S+) (.+)$',
+    multiLine: true,
+  ).allMatches(output))
+    _toolLine(match.group(1)!, match.group(2)!.trim()),
+];
+
+Future<({List<T> answers, List<String> failures})> askTools<T>(
+  DeviceLink link,
+  String Function(DeviceKind kind) command,
+  T Function(String output) parse,
+) async {
+  final answers = <DeviceKind, T>{};
+  final failures = <DeviceKind, List<String>>{};
+  final errors = <Object>[];
+  await Future.wait([
+    for (final kind in DeviceKind.values)
+      () async {
+        try {
+          final output = await link.read(
+            command(kind),
+            limit: DeviceCommands.listLimit,
+          );
+          answers[kind] = parse(output);
+          failures[kind] = parseToolFailures(output);
+        } catch (error) {
+          errors.add(error);
+          failures[kind] = [
+            _toolLine(
+              kind == DeviceKind.android ? 'android' : 'simulators',
+              switch (error) {
+                HostFailure(:final detail?) => detail,
+                FormatException() => 'unreadable answer',
+                _ => failureWords(error),
+              },
+            ),
+          ];
+        }
+      }(),
+  ]);
+  if (answers.isEmpty) throw errors.first;
+  return (
+    answers: [for (final kind in DeviceKind.values) ?answers[kind]],
+    failures: [for (final kind in DeviceKind.values) ...failures[kind]!],
+  );
+}
+
 List<HostDevice> parseDeviceList(String output) {
   final devices = <HostDevice>[];
-  final lines = const LineSplitter().convert(output);
+  final lines = _wholeListing(output);
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i].trim();
     if (line == '@simctl') {
@@ -101,16 +166,21 @@ class StoppedDevice {
 }
 
 class StoppedListing {
-  const StoppedListing({required this.tools, required this.devices});
+  const StoppedListing({
+    required this.tools,
+    required this.devices,
+    this.failures = const [],
+  });
 
   final Set<DeviceKind> tools;
   final List<StoppedDevice> devices;
+  final List<String> failures;
 }
 
 StoppedListing parseStoppedList(String output) {
   final tools = <DeviceKind>{};
   final devices = <StoppedDevice>[];
-  final lines = const LineSplitter().convert(output);
+  final lines = _wholeListing(output);
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i].trim();
     if (line == 'T A') tools.add(DeviceKind.android);
@@ -370,10 +440,26 @@ stop() {
 }
 ''';
 
+// stderr goes through a file: an adb server started here can hold a captured pipe open.
+// Status 2 is the `xcrun` every Mac has when no Xcode is behind it.
+const _ask = r'''
+ask() {
+  e=$(mktemp) || { echo "X $1 no temporary file"; return 1; }
+  out=$("$@" </dev/null 2>"$e")
+  code=$?
+  err=$(cat "$e")
+  rm -f "$e"
+  [ "$code" -eq 0 ] && return 0
+  case $err in *'unable to find utility'*|*'active developer path'*) return 2 ;; esac
+  fail "$err" | sed "s/^E/X $1/"
+  return 1
+}
+''';
+
 const _listBody = r'''
 if command -v adb >/dev/null 2>&1; then
   seen=
-  adb devices -l </dev/null |
+  ask adb devices -l && printf '%s\n' "$out" |
     awk '$2 == "device" { if (/ usb:/ || $1 ~ /^emulator-/) print $1; else w = w $1 "\n" } END { printf "%s", w }' |
     while read -r s; do
     n=$(avd "$s")
@@ -388,9 +474,15 @@ if command -v adb >/dev/null 2>&1; then
     printf 'A %s %s\n' "$s" "${p#* }"
   done
 fi
+''';
+
+const _simulatorsBody = r'''
 if command -v xcrun >/dev/null 2>&1; then
-  echo '@simctl'
-  xcrun simctl list devices -j </dev/null 2>/dev/null
+  ask xcrun simctl list devices -j
+  case $? in
+    0) printf 'T I\n@simctl\n%s\n' "$out" ;;
+    1) echo 'T I' ;;
+  esac
 fi
 ''';
 
@@ -398,21 +490,16 @@ const _stoppedBody = r'''
 if command -v emulator >/dev/null 2>&1; then
   echo 'T A'
   up=
-  if command -v adb >/dev/null 2>&1; then
-    up=$(adb devices </dev/null 2>/dev/null | while read -r s state; do
+  if command -v adb >/dev/null 2>&1 && ask adb devices; then
+    up=$(printf '%s\n' "$out" | while read -r s state; do
       [ "$state" = device ] && avd "$s" && echo
     done)
   fi
-  emulator -list-avds </dev/null 2>/dev/null | while IFS= read -r n; do
+  ask emulator -list-avds && printf '%s\n' "$out" | while IFS= read -r n; do
     case $n in ''|*[!A-Za-z0-9._-]*) continue ;; esac
     printf '%s\n' "$up" | grep -qxF -- "$n" && continue
     printf 'E %s\n' "$n"
   done
-fi
-if command -v xcrun >/dev/null 2>&1; then
-  echo 'T I'
-  echo '@simctl'
-  xcrun simctl list devices -j </dev/null 2>/dev/null
 fi
 ''';
 
@@ -474,10 +561,21 @@ String _set(Map<String, String> values) => [
     '$key=${shellQuote(value)}\n',
 ].join();
 
-abstract final class DeviceCommands {
-  static String list() => underSh('$_avdOf$_listBody');
+const _sayEnd = "printf '\\n$_listEnd\\n'";
 
-  static String stopped() => underSh('$_avdOf$_stoppedBody');
+abstract final class DeviceCommands {
+  static const listLimit = Duration(seconds: 30);
+
+  static String list(DeviceKind kind) => _listing(kind, _listBody);
+
+  static String stopped(DeviceKind kind) => _listing(kind, _stoppedBody);
+
+  static String _listing(DeviceKind kind, String android) => underSh(
+    '$_fail$_ask${switch (kind) {
+      DeviceKind.android => '$_avdOf$android',
+      DeviceKind.simulator => _simulatorsBody,
+    }}$_sayEnd',
+  );
 
   static String boot(StoppedDevice device, {required bool cold}) =>
       switch (device.kind) {
@@ -717,7 +815,7 @@ class DeviceFrameDecoder extends StreamTransformerBase<List<int>, DeviceFrame> {
 }
 
 abstract interface class DeviceLink {
-  Future<List<HostDevice>> list();
+  Future<DeviceListing> list();
 
   Stream<DeviceFrame> frames(HostDevice device);
 
@@ -773,9 +871,16 @@ class DeviceSsh implements DeviceLink {
   static bool _never() => false;
 
   @override
-  Future<List<HostDevice>> list() async {
-    final stdout = await guardHost(() => _run(DeviceCommands.list()));
-    return parseDeviceList(utf8.decode(stdout, allowMalformed: true));
+  Future<DeviceListing> list() async {
+    final (:answers, :failures) = await askTools(
+      this,
+      DeviceCommands.list,
+      parseDeviceList,
+    );
+    return (
+      devices: [for (final found in answers) ...found],
+      failures: failures,
+    );
   }
 
   Future<SSHSession> _exec(String command, HostUse use) async {
