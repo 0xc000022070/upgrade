@@ -1017,13 +1017,7 @@ final pluginHostRegistryProvider = Provider<PluginHostRegistry>((ref) {
     'agents': PluginHostService(
       operations: const {'list', 'answer', 'open'},
       changes: agentsFeedProvider,
-      hold: () {
-        final held = ref.read(pluginAgentsHeldProvider.notifier);
-        held.state++;
-        return () {
-          if (held.mounted) held.state--;
-        };
-      },
+      hold: ref.read(agentsHoldsProvider.notifier).hold,
       invoke: (plugin, operation, args, confirm, check, gesture) async {
         final feed = ref.read(agentsFeedProvider).value;
         if (operation == 'list') return pluginAgentList(feed, DateTime.now());

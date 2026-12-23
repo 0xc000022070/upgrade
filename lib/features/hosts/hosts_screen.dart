@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/legacy.dart';
 
 import 'package:upgrade/features/hosts/host_rows.dart';
+import 'package:upgrade/application/on_stage.dart';
 import 'package:upgrade/application/plugins/home_layout.dart';
 import 'package:upgrade/application/agents/agents.dart';
 import 'package:upgrade/application/hosts/host_providers.dart';
@@ -53,29 +53,19 @@ class HostsScreen extends ConsumerStatefulWidget {
 }
 
 class _HostsScreenState extends ConsumerState<HostsScreen> {
-  /// Resolved in [initState] and held: `ref` throws once dispose runs, and the flag has to
-  /// be put down on the way out or a screen that is gone leaves the poller running.
-  late final StateController<bool> _visible;
   int _segment = 0;
   String? _selectedHostId;
 
   @override
   void initState() {
     super.initState();
-    _visible = ref.read(homeAgentsVisibleProvider.notifier);
     // Mounting is not the signal — the shell keeps every tab mounted — so the selected index
     // is, and the first sync waits for the frame being built.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncVisible());
-  }
-
-  @override
-  void dispose() {
-    if (_visible.mounted) _visible.state = false;
-    super.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _probe());
   }
 
   bool _onStage = true;
-  bool _syncQueued = false;
+  bool _probeQueued = false;
 
   @override
   void didChangeDependencies() {
@@ -83,21 +73,17 @@ class _HostsScreenState extends ConsumerState<HostsScreen> {
     final onStage = TickerMode.valuesOf(context).enabled;
     if (onStage == _onStage) return;
     _onStage = onStage;
-    if (onStage) _syncVisible();
+    if (onStage) _probe();
   }
 
-  /// Home writes the same flag from its own listener, so this one only ever raises it, and
-  /// it raises it after the frame so it lands last whichever listener the shell called
-  /// first.
-  void _syncVisible() {
-    if (!mounted || !_onStage || _syncQueued) return;
+  void _probe() {
+    if (!mounted || !_onStage || _probeQueued) return;
     if (ref.read(navIndexProvider) != hostsNavIndex) return;
-    _syncQueued = true;
+    _probeQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _syncQueued = false;
+      _probeQueued = false;
       if (!mounted || !_onStage) return;
       if (ref.read(navIndexProvider) != hostsNavIndex) return;
-      _visible.state = true;
       unawaited(
         ref
             .read(linkProbesProvider)
@@ -108,7 +94,7 @@ class _HostsScreenState extends ConsumerState<HostsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<int>(navIndexProvider, (_, _) => _syncVisible());
+    ref.listen<int>(navIndexProvider, (_, _) => _probe());
     final hosts = ref.watch(hostsProvider);
     final keys = ref.watch(managedKeysProvider);
     final feed = ref.watch(agentsFeedProvider).value;
@@ -116,92 +102,95 @@ class _HostsScreenState extends ConsumerState<HostsScreen> {
       for (final key in keys.value ?? const <ManagedKey>[]) key.id: key.name,
     };
 
-    return ScreenScaffold(
-      title: 'MACHINES',
-      maxContentWidth: homeMaxContentWidth,
-      breadcrumbTrailing: Row(
-        mainAxisSize: MainAxisSize.min,
+    return OnStage(
+      holds: agentsHoldsProvider,
+      child: ScreenScaffold(
+        title: 'MACHINES',
+        maxContentWidth: homeMaxContentWidth,
+        breadcrumbTrailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ScreensAction(),
+            ToolbarIconAction(
+              label: 'MANAGE SSH KEYS',
+              icon: UpgradeIcons.sshKey,
+              onTap: () => openKeys(context),
+            ),
+          ],
+        ),
+        header: SegmentSwitch(
+          labels: const ['HOSTS', 'CODE'],
+          currentIndex: _segment,
+          onSelected: (index) => setState(() => _segment = index),
+        ),
         children: [
-          const ScreensAction(),
-          ToolbarIconAction(
-            label: 'MANAGE SSH KEYS',
-            icon: UpgradeIcons.sshKey,
-            onTap: () => openKeys(context),
-          ),
-        ],
-      ),
-      header: SegmentSwitch(
-        labels: const ['HOSTS', 'CODE'],
-        currentIndex: _segment,
-        onSelected: (index) => setState(() => _segment = index),
-      ),
-      children: [
-        if (_segment == 1)
-          const CodeList()
-        else ...[
-          AsyncSection<List<Host>>(
-            value: hosts,
-            empty: '',
-            isEmpty: (_) => false,
-            builder: (items) => items.isEmpty
-                ? const SizedBox.shrink()
-                : Padding(
-                    padding: const EdgeInsets.only(bottom: Spacing.panelGap),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final wide = constraints.maxWidth >= 720;
-                        final selected = items.firstWhere(
-                          (host) => host.id == _selectedHostId,
-                          orElse: () => items.first,
-                        );
-                        final list = PanelStack(
-                          children: [
-                            for (final host in items)
-                              _HostSummary(
-                                host: host,
-                                selected: wide && host.id == selected.id,
-                                onTap: () {
-                                  if (wide) {
-                                    setState(() => _selectedHostId = host.id);
-                                  } else {
-                                    Navigator.of(
-                                      context,
-                                      rootNavigator: true,
-                                    ).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) =>
-                                            _HostDetail(hostId: host.id),
-                                      ),
-                                    );
-                                  }
-                                },
+          if (_segment == 1)
+            const CodeList()
+          else ...[
+            AsyncSection<List<Host>>(
+              value: hosts,
+              empty: '',
+              isEmpty: (_) => false,
+              builder: (items) => items.isEmpty
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: Spacing.panelGap),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final wide = constraints.maxWidth >= 720;
+                          final selected = items.firstWhere(
+                            (host) => host.id == _selectedHostId,
+                            orElse: () => items.first,
+                          );
+                          final list = PanelStack(
+                            children: [
+                              for (final host in items)
+                                _HostSummary(
+                                  host: host,
+                                  selected: wide && host.id == selected.id,
+                                  onTap: () {
+                                    if (wide) {
+                                      setState(() => _selectedHostId = host.id);
+                                    } else {
+                                      Navigator.of(
+                                        context,
+                                        rootNavigator: true,
+                                      ).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              _HostDetail(hostId: host.id),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
+                            ],
+                          );
+                          if (!wide) return list;
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(flex: 2, child: list),
+                              const SizedBox(width: Spacing.lg),
+                              Expanded(
+                                flex: 3,
+                                child: _HostPanel(
+                                  key: ValueKey(selected.id),
+                                  host: selected,
+                                  keyName: keyNames[selected.keyId],
+                                  feed: feed,
+                                ),
                               ),
-                          ],
-                        );
-                        if (!wide) return list;
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(flex: 2, child: list),
-                            const SizedBox(width: Spacing.lg),
-                            Expanded(
-                              flex: 3,
-                              child: _HostPanel(
-                                key: ValueKey(selected.id),
-                                host: selected,
-                                keyName: keyNames[selected.keyId],
-                                feed: feed,
-                              ),
-                            ),
-                          ],
-                        );
-                      },
+                            ],
+                          );
+                        },
+                      ),
                     ),
-                  ),
-          ),
-          _AddMachinePanel(empty: hosts.value?.isEmpty ?? false),
+            ),
+            _AddMachinePanel(empty: hosts.value?.isEmpty ?? false),
+          ],
         ],
-      ],
+      ),
     );
   }
 }
@@ -286,18 +275,25 @@ class _HostDetail extends ConsumerWidget {
     final matches = hosts.value?.where((host) => host.id == hostId);
     final host = matches == null || matches.isEmpty ? null : matches.first;
     final keyNames = {for (final key in keys) key.id: key.name};
-    return Scaffold(
-      body: StaticSurface(
-        child: ScreenScaffold(
-          title: host?.name.toUpperCase() ?? 'HOST',
-          breadcrumb: '/ $appNameCaps / MACHINES',
-          onBack: () => Navigator.of(context).pop(),
-          children: [
-            if (host != null)
-              _HostPanel(host: host, keyName: keyNames[host.keyId], feed: feed)
-            else
-              const EmptyState('Host no longer available.'),
-          ],
+    return OnStage(
+      holds: agentsHoldsProvider,
+      child: Scaffold(
+        body: StaticSurface(
+          child: ScreenScaffold(
+            title: host?.name.toUpperCase() ?? 'HOST',
+            breadcrumb: '/ $appNameCaps / MACHINES',
+            onBack: () => Navigator.of(context).pop(),
+            children: [
+              if (host != null)
+                _HostPanel(
+                  host: host,
+                  keyName: keyNames[host.keyId],
+                  feed: feed,
+                )
+              else
+                const EmptyState('Host no longer available.'),
+            ],
+          ),
         ),
       ),
     );

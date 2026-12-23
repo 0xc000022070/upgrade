@@ -235,7 +235,7 @@ void main() {
       ),
     );
     await _drain(tester);
-    expect(container.read(pluginAgentsHeldProvider), 1);
+    expect(container.read(agentsHoldsProvider), 1);
     feed.add(AgentPanelState.linked(const []));
     await _drain(tester);
     expect(plugins.events.map((event) => event['type']), ['mount', 'changed']);
@@ -244,7 +244,7 @@ void main() {
 
     stage.value = false;
     await _drain(tester);
-    expect(container.read(pluginAgentsHeldProvider), 0);
+    expect(container.read(agentsHoldsProvider), 0);
     feed.add(AgentPanelState.linked(const []));
     feed.add(AgentPanelState.linked(const []));
     await tester.pump(const Duration(seconds: 2));

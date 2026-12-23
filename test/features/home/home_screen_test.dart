@@ -185,12 +185,12 @@ void main() {
     final scope = ProviderScope.containerOf(
       tester.element(find.byType(HomeScreen)),
     );
-    expect(scope.read(homeAgentsVisibleProvider), isFalse);
+    expect(scope.read(agentsHoldsProvider), 0);
 
     await tester.fling(find.text('DROPS'), const Offset(300, 0), 1000);
     await _ready(tester);
     expect(find.text('AGENTS'), findsOneWidget);
-    expect(scope.read(homeAgentsVisibleProvider), isTrue);
+    expect(scope.read(agentsHoldsProvider), 1);
     expect(find.text('DROPS'), findsNothing);
 
     await unmount(tester);

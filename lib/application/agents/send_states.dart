@@ -36,7 +36,6 @@ String? paneStateOf(AgentPanelState feed, Dispatch send) {
 final sendStatesProvider = Provider<void>((ref) {
   void record(AgentPanelState? feed, List<Dispatch>? sends) {
     if (feed == null || sends == null) return;
-    if (!ref.read(agentsFeedLiveProvider)) return;
     final dispatches = ref.read(dispatchRepositoryProvider);
     for (final send in sends) {
       if (send.status != DispatchStatus.sent) continue;
@@ -51,11 +50,11 @@ final sendStatesProvider = Provider<void>((ref) {
   }
 
   ref.listen(
-    agentsFeedProvider,
-    (_, next) => record(next.value, ref.read(sendsProvider).value),
+    liveAgentsProvider,
+    (_, next) => record(next, ref.read(sendsProvider).value),
   );
   ref.listen(
     sendsProvider,
-    (_, next) => record(ref.read(agentsFeedProvider).value, next.value),
+    (_, next) => record(ref.read(liveAgentsProvider), next.value),
   );
 }, dependencies: [dispatchRepositoryProvider, sendsProvider]);

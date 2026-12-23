@@ -517,7 +517,7 @@ void main() {
           hostRepositoryProvider.overrideWithValue(hosts),
           privateKeyStoreProvider.overrideWithValue(keys),
           hostLinksProvider.overrideWithValue(links),
-          homeAgentsVisibleProvider.overrideWith((ref) => true),
+          agentsHoldsProvider.overrideWithBuild((_, _) => 1),
         ],
       );
       final states = <AgentPanelState>[];

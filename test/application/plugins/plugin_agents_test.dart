@@ -159,10 +159,10 @@ void main() {
 
   test('a plugin on screen holds the feed live until it lets go', () {
     final service = registry.services['agents']!;
-    expect(container.read(pluginAgentsHeldProvider), 0);
+    expect(container.read(agentsHoldsProvider), 0);
     final release = service.hold!();
-    expect(container.read(pluginAgentsHeldProvider), 1);
+    expect(container.read(agentsHoldsProvider), 1);
     release();
-    expect(container.read(pluginAgentsHeldProvider), 0);
+    expect(container.read(agentsHoldsProvider), 0);
   });
 }

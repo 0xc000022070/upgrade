@@ -189,7 +189,7 @@ void main() {
     testWidgets('the corner window keeps the feed live', (tester) async {
       final container = ProviderContainer(
         retry: noRetry,
-        overrides: [homeAgentsVisibleProvider.overrideWith((ref) => true)],
+        overrides: [agentsHoldsProvider.overrideWithBuild((_, _) => 1)],
       );
       addTearDown(container.dispose);
       final live = container.listen(agentsFeedLiveProvider, (_, _) {});

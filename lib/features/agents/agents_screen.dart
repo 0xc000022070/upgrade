@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path;
 
+import 'package:upgrade/application/on_stage.dart';
 import 'package:upgrade/application/static_surface.dart';
 import 'package:upgrade/application/agents/agents.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
@@ -37,45 +38,48 @@ class AgentsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(agentsFeedProvider);
-    return Scaffold(
-      body: StaticSurface(
-        child: ScreenScaffold(
-          title: 'AGENTS',
-          breadcrumb: '/ $appNameCaps / AGENTS',
-          titleTrailing: Row(
-            mainAxisSize: MainAxisSize.min,
+    return OnStage(
+      holds: agentsHoldsProvider,
+      child: Scaffold(
+        body: StaticSurface(
+          child: ScreenScaffold(
+            title: 'AGENTS',
+            breadcrumb: '/ $appNameCaps / AGENTS',
+            titleTrailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PanelAffordance('SENT', onTap: () => openSent(context)),
+                const SizedBox(width: Spacing.md),
+                const PipAffordance(),
+              ],
+            ),
+            onBack: () => Navigator.of(context).pop(),
             children: [
-              PanelAffordance('SENT', onTap: () => openSent(context)),
-              const SizedBox(width: Spacing.md),
-              const PipAffordance(),
-            ],
-          ),
-          onBack: () => Navigator.of(context).pop(),
-          children: [
-            state.when(
-              skipLoadingOnReload: true,
-              loading: () => const Panel(
-                title: 'WORKSPACES',
-                child: EmptyState('waiting for host'),
-              ),
-              error: (error, _) => Panel(
-                title: 'WORKSPACES',
-                child: Text(
-                  'error: $error',
-                  style: context.tokens.prose.copyWith(
-                    color: context.tokens.danger,
+              state.when(
+                skipLoadingOnReload: true,
+                loading: () => const Panel(
+                  title: 'WORKSPACES',
+                  child: EmptyState('waiting for host'),
+                ),
+                error: (error, _) => Panel(
+                  title: 'WORKSPACES',
+                  child: Text(
+                    'error: $error',
+                    style: context.tokens.prose.copyWith(
+                      color: context.tokens.danger,
+                    ),
                   ),
                 ),
+                data: (feed) => _Feed(
+                  feed,
+                  onOpen:
+                      onOpen ??
+                      (intent, host, agent) =>
+                          openAgentShell(context, ref, host, agent, intent),
+                ),
               ),
-              data: (feed) => _Feed(
-                feed,
-                onOpen:
-                    onOpen ??
-                    (intent, host, agent) =>
-                        openAgentShell(context, ref, host, agent, intent),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

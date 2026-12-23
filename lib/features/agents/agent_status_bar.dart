@@ -21,11 +21,7 @@ class AgentStatusBar extends ConsumerWidget {
       return const SizedBox.shrink();
     }
 
-    // The feed keeps its last value after whatever was producing it stops, so a count is not
-    // on its own evidence that anything is still being counted.
-    if (!ref.watch(agentsFeedLiveProvider)) return const SizedBox.shrink();
-
-    final data = ref.watch(agentsFeedProvider).value;
+    final data = ref.watch(liveAgentsProvider);
     if (data == null || data.noHost) return const SizedBox.shrink();
 
     final failures = data.failures;

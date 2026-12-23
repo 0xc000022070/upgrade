@@ -150,6 +150,15 @@ void main() {
       screenPreviewsProvider.overrideWith((ref) async => previews),
       shellSessionsProvider.overrideWithValue(sessions),
       noLaunchTargets,
+      herdrFetchProvider.overrideWithValue(
+        ({
+          required address,
+          required port,
+          required user,
+          required privateKey,
+          required verifier,
+        }) async => const [],
+      ),
       linkProbesProvider.overrideWithValue(probes),
       hostKeyDialProvider.overrideWith((ref) => dial),
     ],
@@ -196,6 +205,51 @@ void main() {
     await ready(tester);
     await tester.pump(const Duration(milliseconds: 300));
   }
+
+  testWidgets('the feed is live on this tab and on a host, and nowhere after', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await seed();
+    await tester.pumpWidget(
+      app(
+        Consumer(
+          builder: (_, ref, child) => TickerMode(
+            enabled: ref.watch(navIndexProvider) == hostsNavIndex,
+            child: child!,
+          ),
+          child: const HostsScreen(),
+        ),
+        index: hostsNavIndex,
+        extra: [agentsFeedProvider.overrideWith((ref) => const Stream.empty())],
+      ),
+    );
+    await ready(tester);
+    final scope = ProviderScope.containerOf(
+      tester.element(find.byType(HostsScreen)),
+    );
+    final live = scope.listen(agentsFeedLiveProvider, (_, _) {});
+    expect(live.read(), isTrue);
+
+    await tester.tap(find.text('DETAILS').first);
+    await ready(tester);
+    await ready(tester);
+    expect(find.text('INTEGRATIONS'), findsOneWidget);
+    expect(live.read(), isTrue);
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await ready(tester);
+    await ready(tester);
+    expect(live.read(), isTrue);
+
+    scope.read(navIndexProvider.notifier).state = homeNavIndex;
+    await ready(tester);
+    expect(live.read(), isFalse);
+
+    live.close();
+    await unmount(tester);
+  });
 
   testWidgets('every host is listed with its metadata and tokens', (
     tester,
@@ -509,7 +563,12 @@ void main() {
       required verifier,
     }) => answered.future;
 
-    await tester.pumpWidget(app(const HostsScreen()));
+    await tester.pumpWidget(
+      app(
+        const HostsScreen(),
+        extra: [agentsFeedProvider.overrideWith((ref) => const Stream.empty())],
+      ),
+    );
     await ready(tester);
     await details(tester, 'OAK');
     await tester.tap(find.text('VERIFY'));

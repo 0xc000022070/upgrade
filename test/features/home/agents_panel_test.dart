@@ -190,7 +190,7 @@ void main() {
     final container = ProviderContainer(
       retry: noRetry,
       overrides: [
-        homeAgentsVisibleProvider.overrideWith((ref) => true),
+        agentsHoldsProvider.overrideWithBuild((_, _) => 1),
         herdrFetchProvider.overrideWithValue(({
           required String address,
           required int port,
@@ -228,7 +228,7 @@ void main() {
         overrides: [
           hostRepositoryProvider.overrideWithValue(hosts),
           privateKeyStoreProvider.overrideWithValue(privateKeys),
-          homeAgentsVisibleProvider.overrideWith((ref) => true),
+          agentsHoldsProvider.overrideWithBuild((_, _) => 1),
           herdrFetchProvider.overrideWithValue(({
             required String address,
             required int port,
@@ -274,7 +274,7 @@ void main() {
       overrides: [
         hostRepositoryProvider.overrideWithValue(hosts),
         privateKeyStoreProvider.overrideWithValue(privateKeys),
-        homeAgentsVisibleProvider.overrideWith((ref) => true),
+        agentsHoldsProvider.overrideWithBuild((_, _) => 1),
         herdrFetchProvider.overrideWithValue(({
           required String address,
           required int port,
@@ -366,7 +366,7 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
-    container.read(homeAgentsVisibleProvider.notifier).state = true;
+    final release = container.read(agentsHoldsProvider.notifier).hold();
     await container.listen(agentChannelsProvider.future, (_, _) {}).read();
     final subscription = container.listen(agentsFeedProvider, (_, _) {});
     addTearDown(subscription.close);
@@ -374,7 +374,7 @@ void main() {
     expect(container.read(agentsFeedProvider).value?.agents, isNotEmpty);
     expect(container.read(agentsFeedLiveProvider), isTrue);
 
-    container.read(homeAgentsVisibleProvider.notifier).state = false;
+    release();
     final dialled = fetches;
     await tester.pump(const Duration(seconds: 11));
 
@@ -400,7 +400,7 @@ void main() {
       overrides: [
         hostRepositoryProvider.overrideWithValue(hosts),
         privateKeyStoreProvider.overrideWithValue(privateKeys),
-        homeAgentsVisibleProvider.overrideWith((ref) => true),
+        agentsHoldsProvider.overrideWithBuild((_, _) => 1),
         herdrFetchProvider.overrideWithValue(({
           required String address,
           required int port,
@@ -521,7 +521,7 @@ void main() {
       overrides: [
         hostRepositoryProvider.overrideWithValue(hosts),
         privateKeyStoreProvider.overrideWithValue(privateKeys),
-        homeAgentsVisibleProvider.overrideWith((ref) => true),
+        agentsHoldsProvider.overrideWithBuild((_, _) => 1),
         herdrFetchProvider.overrideWithValue(({
           required String address,
           required int port,
@@ -1098,7 +1098,7 @@ _pollFailing(WidgetTester tester, HostFailure failure) async {
     overrides: [
       hostRepositoryProvider.overrideWithValue(hosts),
       privateKeyStoreProvider.overrideWithValue(privateKeys),
-      homeAgentsVisibleProvider.overrideWith((ref) => true),
+      agentsHoldsProvider.overrideWithBuild((_, _) => 1),
       herdrFetchProvider.overrideWithValue(({
         required String address,
         required int port,

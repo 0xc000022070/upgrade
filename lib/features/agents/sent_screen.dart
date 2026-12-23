@@ -131,9 +131,7 @@ class SentScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final sends = ref.watch(sendsProvider);
     ref.watch(pathTargetsProvider);
-    final feed = ref.watch(agentsFeedLiveProvider)
-        ? ref.watch(agentsFeedProvider).value
-        : null;
+    final feed = ref.watch(liveAgentsProvider);
     return Scaffold(
       body: StaticSurface(
         child: ScreenScaffold(
@@ -353,9 +351,7 @@ class _RunScreenState extends ConsumerState<RunScreen> {
         .watch(hostIntegrationsProvider(send.hostId))
         .value
         ?.contains(IntegrationKind.agents);
-    final feed = ref.watch(agentsFeedLiveProvider)
-        ? ref.watch(agentsFeedProvider).value
-        : null;
+    final feed = ref.watch(liveAgentsProvider);
     final live = feed == null ? null : paneStateOf(feed, send);
     final state = _rowState(context, send, live);
     final session = _feed.session;

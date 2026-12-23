@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'package:upgrade/application/agents/agent_usage.dart';
-import 'package:upgrade/features/home/on_stage_card.dart';
+import 'package:upgrade/application/on_stage.dart';
 import 'package:upgrade/features/home/usage_panel.dart';
 import 'package:upgrade/platform/plugins/module.dart';
 
@@ -14,4 +14,4 @@ const usagePlugin = NativePluginModule(
 );
 
 Widget _usage(BuildContext context) =>
-    OnStageCard(visible: homeUsageVisibleProvider, child: const UsagePanel());
+    OnStage(holds: usageHoldsProvider, child: const UsagePanel());

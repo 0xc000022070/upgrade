@@ -3,11 +3,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/legacy.dart';
 
 import 'package:upgrade/application/agents/agents.dart';
 import 'package:upgrade/application/hosts/host_providers.dart';
 import 'package:upgrade/application/app_lifecycle.dart';
+import 'package:upgrade/application/on_stage.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/platform/herdr/engine_agents.dart';
 import 'package:upgrade/brand.dart';
@@ -16,7 +16,7 @@ typedef HostUsage = ({Host host, AgentUsage usage});
 
 const usagePoll = Duration(minutes: 1);
 
-final homeUsageVisibleProvider = StateProvider<bool>((ref) => false);
+final usageHoldsProvider = FeedHoldsProvider(FeedHolds.new);
 
 class UsageFeed extends Notifier<List<HostUsage>> {
   final _byHost = <String, List<AgentUsage>>{};
@@ -48,7 +48,7 @@ class UsageFeed extends Notifier<List<HostUsage>> {
       _unsupported.clear();
     }
     final watched =
-        ref.watch(homeUsageVisibleProvider) && ref.watch(appVisibleProvider);
+        ref.watch(usageHoldsProvider) > 0 && ref.watch(appVisibleProvider);
     if (watched && _hosts.isNotEmpty) {
       final timer = Timer.periodic(usagePoll, (_) => unawaited(refresh()));
       ref.onDispose(timer.cancel);

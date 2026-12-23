@@ -10,12 +10,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:upgrade/platform/herdr/agent_state.dart';
 import 'package:upgrade/application/agents/agents.dart';
 import 'package:upgrade/application/pip.dart';
+import 'package:upgrade/builtin_plugins/agents/main.dart';
 import 'package:upgrade/data/database.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/design/colors.dart';
 import 'package:upgrade/design/components/list_row.dart';
 import 'package:upgrade/features/agents/agents_screen.dart';
 import 'package:upgrade/features/home/agent_mark.dart';
+import 'package:upgrade/features/home/agents_panel.dart';
 import 'package:upgrade/platform/herdr/herdr_client.dart';
 import 'package:upgrade/application/providers.dart';
 
@@ -97,6 +99,45 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 1));
   }
+
+  testWidgets('the route keeps the feed it draws live over Home', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: noRetry,
+        overrides: featureTestOverrides(db),
+        child: MaterialApp(
+          theme: testTheme,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) =>
+                  agentsPlugin.surfaces['home.agents']!(context),
+            ),
+          ),
+        ),
+      ),
+    );
+    await ready(tester);
+    final scope = ProviderScope.containerOf(
+      tester.element(find.byType(AgentsPanel)),
+    );
+    final live = scope.listen(agentsFeedLiveProvider, (_, _) {});
+    expect(live.read(), isTrue);
+
+    openAgents(tester.element(find.byType(AgentsPanel)));
+    await ready(tester);
+    await ready(tester);
+    expect(live.read(), isTrue);
+
+    Navigator.of(tester.element(find.byType(AgentsScreen))).pop();
+    await ready(tester);
+    await ready(tester);
+    expect(live.read(), isTrue);
+
+    live.close();
+    await unmount(tester);
+  });
 
   testWidgets('a row hands its tap the host and the agent', (tester) async {
     final opened = <(Host, AgentSnapshot)>[];

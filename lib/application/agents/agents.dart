@@ -13,6 +13,7 @@ import 'package:upgrade/platform/ssh/host_links.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
 import 'package:upgrade/platform/herdr/agent_state.dart';
 import 'package:upgrade/application/app_lifecycle.dart';
+import 'package:upgrade/application/on_stage.dart';
 import 'package:upgrade/application/hosts/host_providers.dart';
 import 'package:upgrade/platform/reason_lines.dart';
 import 'package:upgrade/platform/herdr/watcher_backoff.dart';
@@ -246,8 +247,6 @@ final agentChannelsProvider = StreamProvider<List<AgentChannel>>(
   (ref) => watchAgentChannels(ref.watch(hostRepositoryProvider)),
 );
 
-final homeAgentsVisibleProvider = StateProvider<bool>((ref) => false);
-
 typedef HerdrFetch = Future<List<AgentSnapshot>> Function({
   required String address,
   required int port,
@@ -357,16 +356,20 @@ final watcherFeedProvider = StreamProvider<AgentPanelState?>(
   (ref) => const Stream.empty(),
 );
 
-final pluginAgentsHeldProvider = StateProvider<int>((ref) => 0);
+final agentsHoldsProvider = FeedHoldsProvider(FeedHolds.new);
 
 /// The feed keeps its last value after the stream behind it is swapped for an empty
-/// one, so every reader gates on this rather than on the value being non-null.
+/// one, so a value there says nothing about whether anything is still being counted.
 final agentsFeedLiveProvider = Provider<bool>((ref) {
   if (ref.watch(watcherFeedProvider).value != null) return true;
-  return (ref.watch(homeAgentsVisibleProvider) ||
-          ref.watch(pluginAgentsHeldProvider) > 0) &&
-      ref.watch(appVisibleProvider);
+  return ref.watch(agentsHoldsProvider) > 0 && ref.watch(appVisibleProvider);
 });
+
+final liveAgentsProvider = Provider<AgentPanelState?>(
+  (ref) => ref.watch(agentsFeedLiveProvider)
+      ? ref.watch(agentsFeedProvider).value
+      : null,
+);
 
 /// Bumped on resume and network arrival to redial refused hosts. Visibility cannot stand in:
 /// it flips back before any frame rebuilds the feed.

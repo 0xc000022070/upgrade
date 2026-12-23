@@ -66,7 +66,7 @@ ProviderContainer _feed(_Engine engine, {bool watched = true}) {
     overrides: [
       engineHostsProvider.overrideWith((ref) => Stream.value(const [_oak])),
       engineOpenProvider.overrideWithValue((_) async => engine),
-      homeUsageVisibleProvider.overrideWith((ref) => watched),
+      usageHoldsProvider.overrideWithBuild((_, _) => watched ? 1 : 0),
       appVisibleProvider.overrideWith(
         (ref) => AppLifecycleReading((_) => true),
       ),
