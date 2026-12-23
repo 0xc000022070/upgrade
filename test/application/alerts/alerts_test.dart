@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upgrade/data/pinned_host_key.dart';
@@ -630,6 +631,37 @@ void main() {
       await pump();
       expect(seen.last?.outcomes.single.ok, isTrue);
     });
+
+    test(
+      'says what the host answered, as the panel\'s own poll does',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        FlutterForegroundTask.initCommunicationPort();
+        final store = MemoryPrivateKeyStore();
+        await store.write('k1', 'PRIVATE KEY');
+        final handler = AgentWatcherHandler(
+          keys: Ed25519Keys(store),
+          client: RecordingHerdrClient(
+            failures: {
+              host.address: const HostFailure.noHerdr('no herdr on PATH'),
+            },
+          ),
+        );
+        addTearDown(() => handler.onDestroy(DateTime.now(), false));
+        final failed = AgentWatcher.feed(
+          Stream.value(const [(host: host, source: AgentSource.herdr)]),
+          running: const Stream.empty(),
+        ).firstWhere((state) => state?.failures.isNotEmpty ?? false);
+
+        await handler.setHosts(const [host]);
+        final outcome = (await failed.timeout(const Duration(seconds: 5)))!
+            .failures
+            .single;
+
+        expect(outcome.failure, HostFailureKind.noHerdr);
+        expect(outcome.note, contains('no herdr on PATH'));
+      },
+    );
 
     testWidgets('asks after the service only while the app is seen', (
       tester,

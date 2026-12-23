@@ -903,7 +903,7 @@ class _HostLoop {
         _interrupting = false;
         if (!interrupted) {
           _log(error.detail ?? error);
-          _reportFailure(kind, protocol: error.protocol);
+          _reportFailure(kind, protocol: error.protocol, detail: error.detail);
         }
       } on EngineRefused catch (error) {
         kind = HostFailureKind.protocolMismatch;
@@ -936,11 +936,12 @@ class _HostLoop {
 
   /// [stop] closes the session, and closing it is what ends the watch, so the unwind would
   /// otherwise arrive here as an unreachable host.
-  void _reportFailure(HostFailureKind kind, {int? protocol}) {
+  void _reportFailure(HostFailureKind kind, {int? protocol, String? detail}) {
     if (_stopped) return;
     _report(
       kind,
       protocol: protocol,
+      detail: detail,
       retryIn: kind.retryable ? _backoff.current : null,
     );
   }
@@ -1093,7 +1094,12 @@ class _HostLoop {
     );
   }
 
-  void _report(HostFailureKind? failure, {int? protocol, Duration? retryIn}) {
+  void _report(
+    HostFailureKind? failure, {
+    int? protocol,
+    String? detail,
+    Duration? retryIn,
+  }) {
     final requestId = _requestId;
     _requestId = null;
     onReport(
@@ -1106,6 +1112,7 @@ class _HostLoop {
         agents: _lastAgents,
         lastGoodAt: _lastGoodAt,
         protocol: protocol,
+        detail: detail,
         retryIn: retryIn,
         requestId: requestId,
       ),

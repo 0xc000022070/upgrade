@@ -47,6 +47,7 @@ class WatcherReport {
     this.agents = const [],
     this.lastGoodAt,
     this.protocol,
+    this.detail,
     this.retryIn,
     this.requestId,
   });
@@ -59,6 +60,7 @@ class WatcherReport {
   final List<AgentSnapshot> agents;
   final DateTime? lastGoodAt;
   final int? protocol;
+  final String? detail;
 
   final Duration? retryIn;
   final String? requestId;
@@ -70,6 +72,7 @@ class WatcherReport {
     'agents': [for (final agent in agents) agent.toJson()],
     'last_good_at': lastGoodAt?.millisecondsSinceEpoch,
     'protocol': protocol,
+    if (detail != null) 'detail': detail,
     'retry_ms': retryIn?.inMilliseconds,
     if (requestId != null) 'request_id': requestId,
   };
@@ -103,6 +106,7 @@ class WatcherReport {
           ? DateTime.fromMillisecondsSinceEpoch(lastGood)
           : null,
       protocol: json['protocol'] is int ? json['protocol']! as int : null,
+      detail: json['detail'] is String ? json['detail']! as String : null,
       retryIn: retry is int ? Duration(milliseconds: retry) : null,
       requestId: json['request_id'] is String
           ? json['request_id']! as String
@@ -117,6 +121,7 @@ class WatcherReport {
     agents: agents,
     lastGoodAt: lastGoodAt,
     protocol: protocol,
+    detail: detail,
   );
 }
 
