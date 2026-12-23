@@ -5,17 +5,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import 'package:upgrade/data/pinned_host_key.dart';
+import 'package:upgrade/application/hosts/host_dial.dart';
 import 'package:upgrade/application/hosts/host_providers.dart';
 import 'package:upgrade/application/navigation.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/platform/devices/device_link.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
-import 'package:upgrade/platform/ssh/host_links.dart';
-import 'package:upgrade/platform/vnc/vnc_tunnel.dart';
 import 'package:upgrade/features/browser/browser_controller.dart';
 import 'package:upgrade/features/hosts/host_key_sheet.dart';
 import 'package:upgrade/features/screen/screen_controller.dart';
-import 'package:upgrade/features/devices/device_controllers.dart';
+import 'package:upgrade/features/devices/device_screen_controller.dart';
+import 'package:upgrade/features/devices/devices_controller.dart';
 
 const floatDecodeWidth = 360;
 
@@ -26,12 +26,10 @@ sealed class DockSession {
 }
 
 final class DeviceSession extends DockSession {
-  DeviceSession(super.host, {required this.hold, required this.controller});
+  DeviceSession(super.host, {required this.controller});
 
-  LinkHold hold;
   final DeviceScreenController controller;
 
-  DeviceLink get link => hold.link;
   HostDevice get device => controller.device;
 }
 
@@ -42,57 +40,6 @@ final class DesktopSession extends DockSession {
 }
 
 enum DockSurface { device, desktop, browser }
-
-/// One share of a host's device link: it closes on the last release, or at
-/// once on any discard. Repeating either call does nothing.
-class LinkHold {
-  LinkHold._(this._lease);
-
-  factory LinkHold.open(DeviceLink link) => _Lease(link).hold()!;
-
-  final _Lease _lease;
-  bool _done = false;
-
-  DeviceLink get link => _lease.link;
-
-  LinkHold? share() => _done ? null : _lease.hold();
-
-  void release() {
-    if (_done) return;
-    _done = true;
-    _lease.drop();
-  }
-
-  void discard() {
-    if (_done) return;
-    _done = true;
-    _lease.end();
-  }
-}
-
-class _Lease {
-  _Lease(this.link);
-
-  final DeviceLink link;
-  int _holders = 0;
-  bool _over = false;
-
-  LinkHold? hold() {
-    if (_over || link.closed) return null;
-    _holders++;
-    return LinkHold._(this);
-  }
-
-  void drop() {
-    if (--_holders <= 0) end();
-  }
-
-  void end() {
-    if (_over) return;
-    _over = true;
-    unawaited(link.close());
-  }
-}
 
 typedef DeviceGroupFactory = DevicesController Function(
   Host host,
@@ -185,6 +132,7 @@ class DeviceDock extends ChangeNotifier {
         _endSession(session);
       } else if (!identical(host, session.host)) {
         session.host = host;
+        if (session is DesktopSession) session.controller.host = host;
       } else {
         continue;
       }
@@ -314,24 +262,9 @@ class DeviceDock extends ChangeNotifier {
       collapse(false);
       return;
     }
-    final LinkHold hold;
-    if (current != null &&
-        current.host.id == group.host.id &&
-        current.link == group.link) {
-      current.controller.dispose();
-      hold = current.hold;
-    } else {
-      final shared = group.share();
-      if (shared == null) return;
-      _end();
-      hold = shared;
-    }
+    _end();
     _collapsed = false;
-    _session = DeviceSession(
-      group.host,
-      hold: hold,
-      controller: _start(group.host, hold.link, device),
-    );
+    _session = DeviceSession(group.host, controller: _start(group, device));
     notifyListeners();
   }
 
@@ -444,7 +377,6 @@ class DeviceDock extends ChangeNotifier {
   void setAway(bool away) {
     if (_away == away) return;
     _away = away;
-    if (!away) revive();
     _sync();
   }
 
@@ -454,12 +386,6 @@ class DeviceDock extends ChangeNotifier {
     if (surface == DockSurface.desktop) _desktopPaused = false;
     _sync();
     notifyListeners();
-  }
-
-  void revive() {
-    for (final group in _groups) {
-      group.revive();
-    }
   }
 
   bool get _deviceAway =>
@@ -478,39 +404,15 @@ class DeviceDock extends ChangeNotifier {
     _desktop?.controller.setAway(_desktopAway);
   }
 
-  DeviceScreenController _start(Host host, DeviceLink link, HostDevice device) {
-    late final DeviceScreenController controller;
-    controller = DeviceScreenController(
-      hostName: host.name,
-      hostAddress: host.address,
-      link: link,
+  DeviceScreenController _start(DevicesController group, HostDevice device) {
+    final controller = DeviceScreenController(
+      host: () => group.host,
+      link: group.link,
       device: device,
-      reopen: (dead) => _reopen(host, controller, dead),
     );
     if (_floating) controller.decodeWidth = _decodeWidth;
     unawaited(controller.setAway(_deviceAway));
     return controller;
-  }
-
-  Future<DeviceLink?> _reopen(
-    Host host,
-    DeviceScreenController controller,
-    DeviceLink dead,
-  ) async {
-    final session = _session;
-    if (session?.controller != controller) return null;
-    if (session!.link == dead) session.hold.discard();
-    final group = _groupOf(host.id);
-    final fresh = (await group?.reconnect(dead))?.share();
-    if (fresh == null) return null;
-    if (_session != session) {
-      fresh.release();
-      return null;
-    }
-    final old = session.hold;
-    session.hold = fresh;
-    old.release();
-    return fresh.link;
   }
 
   void _end() {
@@ -519,7 +421,6 @@ class DeviceDock extends ChangeNotifier {
     _session = null;
     _collapse(false);
     session.controller.dispose();
-    session.hold.release();
   }
 
   void _endDesktop() {
@@ -538,71 +439,61 @@ class DeviceDock extends ChangeNotifier {
   }
 }
 
-final deviceLinkOpenerProvider = Provider<DeviceLinkOpener>((ref) {
-  final links = ref.read(hostLinksProvider);
-  return ({
-    required address,
-    required port,
-    required user,
-    required privateKey,
-    required verifier,
-  }) async {
-    Future<HostLease> lease(HostKeyVerifier verifier, HostUse use) =>
-        links.lease(
-          address: address,
-          port: port,
-          user: user,
-          privateKey: privateKey,
-          verifier: verifier,
-          use: use,
-        );
-    (await lease(verifier, HostUse.devices)).release();
-    final trusted = HostKeyVerifier.pinnedOnly(
-      verifier.verified ?? verifier.pinned,
-    );
-    return DeviceSsh.leasing((use) => lease(trusted, use));
+typedef _HostKeyAsk = Future<bool> Function(
+  Host host,
+  HostKeyOffer offer,
+  PinnedHostKey? pinned,
+);
+
+final _hostKeyAskProvider = Provider<_HostKeyAsk>((ref) {
+  final asking = <(String, String), Future<bool>>{};
+  return (host, offer, pinned) {
+    final context = rootNavigatorKey.currentContext;
+    if (context == null) return Future.value(false);
+    final key = (host.id, offer.fingerprint);
+    return asking[key] ??=
+        askHostKey(
+          context,
+          host: host,
+          offer: offer,
+          pinned: pinned,
+        ).whenComplete(() {
+          asking.remove(key);
+        });
   };
 });
 
-final vncOpenerProvider = Provider<VncOpener>(
-  (ref) => VncTunnel(ref.read(hostLinksProvider)).open,
-);
+final deviceLinkOpenerProvider = Provider<DeviceLinkOpener>((ref) {
+  final dial = ref.watch(hostDialProvider);
+  final ask = ref.watch(_hostKeyAskProvider);
+  return (host) => DeviceSsh(
+    (use) => dial(
+      host(),
+      use,
+      prompt: (offer, pinned) => ask(host(), offer, pinned),
+    ),
+  );
+});
 
 final screenPipProvider = StateProvider<DockSurface?>((ref) => null);
 
 final deviceDockProvider = Provider<DeviceDock>((ref) {
-  final keys = ref.read(ed25519KeysProvider);
-  final keyPins = ref.read(hostKeyPinsProvider);
+  final dial = ref.read(hostDialProvider);
+  final ask = ref.read(_hostKeyAskProvider);
   final open = ref.read(deviceLinkOpenerProvider);
   final openVnc = ref.read(vncOpenerProvider);
-  Future<bool> prompt(Host host, HostKeyOffer offer, PinnedHostKey? pinned) {
-    final context = rootNavigatorKey.currentContext;
-    if (context == null) return Future.value(false);
-    return askHostKey(context, host: host, offer: offer, pinned: pinned);
-  }
-
   final dock = DeviceDock(
-    group: (host, dock) => DevicesController(
-      host: host,
-      dock: dock,
-      readPrivateKey: keys.privateKey,
-      keyPins: keyPins,
-      prompt: (offer, pinned) => prompt(host, offer, pinned),
-      open: open,
-    ),
-    desktopOf: (host) => HostScreenController(
-      host: host,
-      readPrivateKey: keys.privateKey,
-      keyPins: keyPins,
-      prompt: (offer, pinned) => prompt(host, offer, pinned),
-      open: openVnc,
-    ),
-    browserOf: () => BrowserController(
-      links: ref.read(hostLinksProvider),
-      readPrivateKey: keys.privateKey,
-      keyPins: keyPins,
-      prompt: prompt,
-    ),
+    group: (host, dock) =>
+        DevicesController(host: host, dock: dock, open: open),
+    desktopOf: (host) {
+      late final HostScreenController controller;
+      return controller = HostScreenController(
+        host: host,
+        prompt: (offer, pinned) => ask(controller.host, offer, pinned),
+        open: openVnc,
+      );
+    },
+    browserOf: () => BrowserController(dial: dial, prompt: ask),
   );
   ref
     ..listen<AsyncValue<List<Host>>>(hostsProvider, (_, hosts) {

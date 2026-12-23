@@ -22,16 +22,22 @@ final _pin = PinnedHostKey(
   pinnedAt: DateTime(2026),
 );
 
-Future<VncConnection> _open(VncTunnel tunnel) => tunnel.open(
+Future<VncConnection> _open(
+  HostLinks links, {
+  VncTunnel tunnel = const VncTunnel(),
+}) async => tunnel.open(await _lease(links));
+
+Future<HostLease> _lease(HostLinks links) => links.lease(
   address: '10.0.0.2',
   port: 22,
   user: 'dev',
   privateKey: 'key',
   verifier: HostKeyVerifier.pinnedOnly(_pin),
+  use: HostUse.vnc,
 );
 
-Future<VncConnection> _served(VncTunnel tunnel, FakeDial dial) async {
-  final opening = _open(tunnel);
+Future<VncConnection> _served(HostLinks links, FakeDial dial) async {
+  final opening = _open(links);
   await pumpEventQueue();
   dial.clients.last.forwards.last.wire.feed(serverHandshake());
   return opening;
@@ -46,12 +52,13 @@ void main() {
     final links = HostLinks(timeout: const Duration(milliseconds: 300));
 
     await expectLater(
-      VncTunnel(links).open(
+      links.lease(
         address: tarpit.address,
         port: tarpit.port,
         user: 'alex',
         privateKey: privateKey,
         verifier: HostKeyVerifier.pinnedOnly(null),
+        use: HostUse.vnc,
       ),
       throwsA(isFailureOf(HostFailureKind.timedOut)),
     );
@@ -65,7 +72,7 @@ void main() {
     final links = HostLinks(dial: FakeDial(refuse: true).call);
 
     await expectLater(
-      _open(VncTunnel(links)),
+      _open(links),
       throwsA(isFailureOf(HostFailureKind.unreachable)),
     );
     links.close();
@@ -74,16 +81,9 @@ void main() {
   test('the screen forwards over the shared link and leaves it up', () async {
     final dial = FakeDial();
     final links = HostLinks(dial: dial.call);
-    final held = await links.lease(
-      address: '10.0.0.2',
-      port: 22,
-      user: 'dev',
-      privateKey: 'key',
-      verifier: HostKeyVerifier.pinnedOnly(_pin),
-      use: HostUse.vnc,
-    );
+    final held = await _lease(links);
 
-    final connection = await _served(VncTunnel(links), dial);
+    final connection = await _served(links, dial);
     final client = dial.clients.single;
     expect(dial.dials, 1);
     expect(connection.serverInit.name, 'oak');
@@ -94,14 +94,7 @@ void main() {
     expect(client.closes, 0);
 
     held.release();
-    await links.lease(
-      address: '10.0.0.2',
-      port: 22,
-      user: 'dev',
-      privateKey: 'key',
-      verifier: HostKeyVerifier.pinnedOnly(_pin),
-      use: HostUse.vnc,
-    );
+    await _lease(links);
     expect(dial.dials, 1);
     links.close();
   });
@@ -111,7 +104,7 @@ void main() {
     () async {
       final dial = FakeDial();
       final links = HostLinks(dial: dial.call);
-      final connection = await _served(VncTunnel(links), dial);
+      final connection = await _served(links, dial);
       dial.clients.single.reply = (command) =>
           (exitCode: 3, stdout: '', stderr: 'no');
 
@@ -127,7 +120,7 @@ void main() {
   test('a failed handshake destroys the forward and keeps the link', () async {
     final dial = FakeDial();
     final links = HostLinks(dial: dial.call);
-    final opening = _open(VncTunnel(links));
+    final opening = _open(links);
     await pumpEventQueue();
     final client = dial.clients.single;
     unawaited(client.forwards.single.wire.endStream());
@@ -144,10 +137,13 @@ void main() {
       final dial = FakeDial()
         ..prepare = (client) => client.forwardGate = Completer();
       final links = HostLinks(dial: dial.call);
-      final tunnel = VncTunnel(links, timeout: const Duration(seconds: 1));
+      const tunnel = VncTunnel(timeout: Duration(seconds: 1));
       Object? failure;
       unawaited(
-        _open(tunnel).then((_) {}, onError: (Object error) => failure = error),
+        _open(
+          links,
+          tunnel: tunnel,
+        ).then((_) {}, onError: (Object error) => failure = error),
       );
       await tester.pump();
       final client = dial.clients.single;
@@ -161,7 +157,9 @@ void main() {
       await tester.pump(links.screenLinger);
       expect(client.isClosed, isTrue);
 
-      unawaited(_open(tunnel).then((_) {}, onError: (Object _) {}));
+      unawaited(
+        _open(links, tunnel: tunnel).then((_) {}, onError: (Object _) {}),
+      );
       await tester.pump();
       expect(dial.dials, 2);
       expect(dial.clients.last.forwards, hasLength(1));
@@ -181,7 +179,7 @@ void main() {
       final links = HostLinks(dial: dial.call);
 
       await expectLater(
-        _open(VncTunnel(links)),
+        _open(links),
         throwsA(isFailureOf(HostFailureKind.tunnelRefused)),
       );
       expect(dial.clients.single.pings, 0);
@@ -194,10 +192,10 @@ void main() {
     final gate = Completer<void>();
     final dial = FakeDial()..prepare = (client) => client.forwardGate = gate;
     final links = HostLinks(dial: dial.call);
-    final tunnel = VncTunnel(links, timeout: const Duration(milliseconds: 50));
+    const tunnel = VncTunnel(timeout: Duration(milliseconds: 50));
 
     await expectLater(
-      _open(tunnel),
+      _open(links, tunnel: tunnel),
       throwsA(isFailureOf(HostFailureKind.timedOut)),
     );
     final client = dial.clients.single;

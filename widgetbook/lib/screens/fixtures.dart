@@ -4,7 +4,7 @@ import 'package:upgrade/data/pinned_host_key.dart';
 import 'package:upgrade/application/agents/agent_usage.dart';
 import 'package:upgrade/platform/links/link_preview.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
-import 'package:upgrade/features/devices/device_controllers.dart';
+import 'package:upgrade/features/devices/devices_controller.dart';
 import 'package:upgrade/features/devices/device_dock.dart';
 import 'package:upgrade/platform/devices/device_link.dart';
 import 'package:upgrade/platform/herdr/engine_agents.dart';
@@ -157,14 +157,17 @@ class FixtureDeviceLink implements DeviceLink {
   final DeviceFixture fixture;
 
   @override
-  Future<List<HostDevice>> list() async => const [
-    HostDevice(
-      kind: DeviceKind.android,
-      id: 'emulator-5554',
-      name: 'pixel_7-api36',
-      avd: 'pixel_7-api36',
-    ),
-  ];
+  Future<DeviceListing> list() async => const (
+    devices: [
+      HostDevice(
+        kind: DeviceKind.android,
+        id: 'emulator-5554',
+        name: 'pixel_7-api36',
+        avd: 'pixel_7-api36',
+      ),
+    ],
+    failures: <String>[],
+  );
 
   @override
   Stream<DeviceFrame> frames(HostDevice device) => const Stream.empty();
@@ -174,7 +177,7 @@ class FixtureDeviceLink implements DeviceLink {
 
   @override
   Future<String> read(String command, {Duration? limit}) {
-    if (command != DeviceCommands.stopped()) {
+    if (command != DeviceCommands.stopped(DeviceKind.android)) {
       return Future.delayed(const Duration(milliseconds: 600), () => 'OK\n');
     }
     return switch (fixture) {
@@ -187,24 +190,14 @@ class FixtureDeviceLink implements DeviceLink {
   }
 
   @override
-  bool closed = false;
-
-  @override
-  Future<void> close() async => closed = true;
+  Future<void> close() async {}
 }
 
 DevicesController fixtureDevices(DeviceFixture fixture) {
   DevicesController group(Host host, DeviceDock dock) => DevicesController(
     host: host,
     dock: dock,
-    readPrivateKey: (_) async => 'fixture',
-    open: ({
-      required address,
-      required port,
-      required user,
-      required privateKey,
-      required verifier,
-    }) async => FixtureDeviceLink(fixture),
+    open: (_) => FixtureDeviceLink(fixture),
   );
   final dock = DeviceDock(
     group: group,

@@ -3,11 +3,14 @@ import 'dart:ui' as ui;
 import 'dart:ui' show Offset, Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:upgrade/application/hosts/host_dial.dart';
 import 'package:upgrade/platform/ssh/host_failure.dart';
 import 'package:upgrade/data/pinned_host_key.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
+import 'package:upgrade/platform/ssh/host_links.dart';
 import 'package:upgrade/platform/vnc/framebuffer.dart';
 import 'package:upgrade/platform/vnc/keysyms.dart';
 import 'package:upgrade/platform/vnc/rfb_messages.dart';
@@ -15,6 +18,20 @@ import 'package:upgrade/platform/vnc/vnc_failure.dart';
 import 'package:upgrade/platform/vnc/vnc_server.dart';
 import 'package:upgrade/platform/vnc/vnc_tunnel.dart';
 import 'package:upgrade/brand.dart';
+
+typedef VncOpener = Future<VncConnection> Function(
+  Host host, {
+  HostKeyPrompt? prompt,
+});
+
+final vncOpenerProvider = Provider<VncOpener>((ref) {
+  final dial = ref.watch(hostDialProvider);
+  return (host, {prompt}) async => const VncTunnel().open(
+    await dial(host, HostUse.vnc, prompt: prompt),
+    username: host.vncUsername,
+    password: host.vncPassword,
+  );
+});
 
 sealed class ScreenPhase {
   const ScreenPhase();
@@ -58,20 +75,12 @@ Future<ui.Image> decodeFramebuffer(Framebuffer framebuffer) async {
 /// lifetime exactly: the channel and the ssh connection close when the route goes, and a
 /// provider that outlived the widget by a frame would hold both open.
 class HostScreenController extends ChangeNotifier {
-  HostScreenController({
-    required this.host,
-    required this._readPrivateKey,
-    this.keyPins,
-    this.prompt,
-    required this._open,
-  });
+  HostScreenController({required this.host, this.prompt, required this._open});
 
-  final Host host;
-  final Future<String?> Function(String keyId) _readPrivateKey;
+  Host host;
 
-  /// Both null in a test, and a null [prompt] is what makes an unattended dial refuse an
-  /// unpinned host rather than hang on a sheet nobody can see.
-  final HostKeyPins? keyPins;
+  /// Null in a test, and an unattended dial goes without it: that refuses an unpinned host
+  /// rather than hang on a sheet nobody can see.
   final HostKeyPrompt? prompt;
 
   final VncOpener _open;
@@ -151,33 +160,12 @@ class HostScreenController extends ChangeNotifier {
     _phase = const ScreenConnecting();
     notifyListeners();
 
-    final privateKey = await _readPrivateKey(host.keyId);
-    if (_disposed || attempt != _attempt) return;
-    if (privateKey == null) {
-      // The host names a key whose secret is gone from the keystore. There is nothing to offer
-      // the host, which from here is a rejected key.
-      _fail(HostFailure.keyRejected('no private key stored for ${host.keyId}'));
-      return;
-    }
-
     try {
       final connection = await _open(
-        address: host.address,
-        port: host.port,
-        user: host.user,
-        privateKey: privateKey,
-        vncUsername: host.vncUsername,
-        password: host.vncPassword,
-        verifier:
-            keyPins?.verifier(
-              host.id,
-              host.hostKey,
-              prompt: attended ? _asked : null,
-            ) ??
-            HostKeyVerifier(
-              pinned: host.hostKey,
-              prompt: attended ? _asked : null,
-            ),
+        host,
+        prompt: attended
+            ? (offer, pinned) => _asked(attempt, offer, pinned)
+            : null,
       );
       if (_disposed || attempt != _attempt) {
         await connection.close();
@@ -207,7 +195,12 @@ class HostScreenController extends ChangeNotifier {
 
   int _asking = 0;
 
-  Future<bool> _asked(HostKeyOffer offer, PinnedHostKey? pinned) async {
+  Future<bool> _asked(
+    int attempt,
+    HostKeyOffer offer,
+    PinnedHostKey? pinned,
+  ) async {
+    if (_disposed || attempt != _attempt) return false;
     _asking++;
     try {
       return await prompt?.call(offer, pinned) ?? false;

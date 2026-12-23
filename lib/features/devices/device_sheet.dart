@@ -15,7 +15,7 @@ import 'package:upgrade/design/components/solid_action_bar.dart';
 import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/design/tokens.dart';
 import 'package:upgrade/platform/devices/device_link.dart';
-import 'package:upgrade/features/devices/device_controllers.dart';
+import 'package:upgrade/features/devices/devices_controller.dart';
 
 Future<void> showDeviceSheet(BuildContext context, DevicesController group) {
   final title = '${group.host.name.toUpperCase()} DEVICES';

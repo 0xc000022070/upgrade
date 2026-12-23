@@ -15,13 +15,10 @@ HostFailure? asVncFailure(Object error, [HostKeyRefusal? refusal]) =>
       _ => translateHostFailure(error, refusal, remap: _vncRemap),
     };
 
-Future<T> guardVnc<T>(
-  Future<T> Function() body, [
-  HostKeyVerifier? verifier,
-]) async {
+Future<T> guardVnc<T>(Future<T> Function() body) async {
   try {
     return await body();
   } catch (error) {
-    throw asVncFailure(error, verifier?.refusal) ?? error;
+    throw asVncFailure(error) ?? error;
   }
 }

@@ -5,7 +5,7 @@ import 'package:upgrade/design/components/panel.dart';
 import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/design/tokens.dart';
 import 'package:upgrade/features/screen/framebuffer_view.dart';
-import 'package:upgrade/features/devices/device_controllers.dart';
+import 'package:upgrade/features/devices/device_screen_controller.dart';
 import 'package:upgrade/features/devices/device_dock.dart';
 
 const pausedDim = 0.4;

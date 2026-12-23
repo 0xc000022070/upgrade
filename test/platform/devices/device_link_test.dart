@@ -65,6 +65,15 @@ final class _Client implements SSHClient {
   var hold = Completer<void>()..complete();
 
   @override
+  bool get isClosed => false;
+
+  @override
+  Future<void> get done => Completer<void>().future;
+
+  @override
+  Future<void> close() async {}
+
+  @override
   Future<SSHSession> execute(
     String command, {
     SSHPtyConfig? pty,
@@ -104,11 +113,6 @@ final class _Refusing implements SSHClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-final class _Socket implements SSHSocket {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
 
 Future<HostLease> _track(List<HostLease> leases, SSHClient client) async {
@@ -123,7 +127,7 @@ void main() {
     () async {
       final session = _Session();
       final client = _Client(session);
-      final link = DeviceSsh.over(_Socket(), client);
+      final link = DeviceSsh((_) => leaseOver(client));
       final frames = link.frames(_pixel).listen((_) {});
       await client.opened.future;
       await _flush();
@@ -136,7 +140,7 @@ void main() {
   test('a stream let go while it opens ends the loop once it opens', () async {
     final session = _Session();
     final client = _Client(session)..hold = Completer<void>();
-    final link = DeviceSsh.over(_Socket(), client);
+    final link = DeviceSsh((_) => leaseOver(client));
     final frames = link.frames(_pixel).listen((_) {});
     await client.opened.future;
     await frames.cancel();
@@ -152,7 +156,7 @@ void main() {
       final client = FakeRunClient((_) => null);
       final uses = <HostUse>[];
       final leases = <HostLease>[];
-      final link = DeviceSsh.leasing((use) async {
+      final link = DeviceSsh((use) async {
         uses.add(use);
         return _track(leases, client);
       });
@@ -190,7 +194,7 @@ void main() {
         ),
       );
       final leases = <HostLease>[];
-      final link = DeviceSsh.leasing((_) => _track(leases, client));
+      final link = DeviceSsh((_) => _track(leases, client));
       expect((await link.list()).devices, [_pixel]);
       expect(client.sessions, hasLength(2));
       expect(client.sessions.every((exec) => exec.destroyed == 1), isTrue);
@@ -202,10 +206,9 @@ void main() {
     'a listing refused by the host fails without touching the link',
     () async {
       final client = _Refusing();
-      final link = DeviceSsh.leasing((_) => leaseOver(client));
+      final link = DeviceSsh((_) => leaseOver(client));
       await expectLater(link.list(), throwsA(anything));
       expect(client.closed, isFalse);
-      expect(link.closed, isFalse);
     },
   );
 
@@ -213,14 +216,14 @@ void main() {
     final client = FakeRunClient(
       (_) => (exitCode: 0, stdout: 'noise\nB emulator-5556\n', stderr: ''),
     );
-    final link = DeviceSsh.leasing((_) => leaseOver(client));
+    final link = DeviceSsh((_) => leaseOver(client));
     expect(await link.read('boot'), 'noise\nB emulator-5556\n');
     expect(client.sessions.single.destroyed, 1);
   });
 
   test('a read past its limit ends its command and keeps the link', () async {
     final client = FakeRunClient((_) => null);
-    final link = DeviceSsh.leasing((_) => leaseOver(client));
+    final link = DeviceSsh((_) => leaseOver(client));
     await expectLater(
       link.read('boot', limit: const Duration(milliseconds: 20)),
       throwsA(isA<TimeoutException>()),
@@ -228,7 +231,6 @@ void main() {
     expect(client.sessions.single.signals, [SSHSignal.TERM]);
     expect(client.sessions.single.destroyed, 1);
     expect(client.closed, isFalse);
-    expect(link.closed, isFalse);
   });
 
   test('a loop that already exited is still torn down, quietly', () {

@@ -11,6 +11,7 @@ import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/features/screen/framebuffer_view.dart';
 import 'package:upgrade/features/screen/host_screen.dart';
+import 'package:upgrade/features/screen/screen_controller.dart';
 import 'package:upgrade/features/screen/screen_rail.dart';
 import 'package:upgrade/platform/channels.dart';
 import 'package:upgrade/platform/ssh/keys.dart';
@@ -39,15 +40,11 @@ const gestureInset = 24.0;
 Future<void> pumpRoute(
   WidgetTester tester, {
   required VncOpener open,
-  String? privateKey = 'PRIVATE',
   bool edgeGesture = false,
 }) async {
-  final store = MemoryPrivateKeyStore();
-  if (privateKey != null) await store.write(_oak.keyId, privateKey);
   await tester.pumpWidget(
     ProviderScope(
       retry: noRetry,
-      overrides: [privateKeyStoreProvider.overrideWithValue(store)],
       child: MaterialApp(
         theme: testTheme,
         home: Builder(
@@ -82,20 +79,11 @@ void main() {
     final gate = Completer<void>();
     await pumpRoute(
       tester,
-      open:
-          ({
-            required String address,
-            required int port,
-            required String user,
-            required String privateKey,
-            String? vncUsername,
-            String? password,
-            HostKeyVerifier? verifier,
-          }) async {
-            await gate.future;
-            connection = await FakeVncConnection.open();
-            return connection;
-          },
+      open: (host, {prompt}) async {
+        await gate.future;
+        connection = await FakeVncConnection.open();
+        return connection;
+      },
     );
 
     expect(find.text('/ OAK SCREEN'), findsOneWidget);
@@ -128,26 +116,17 @@ void main() {
       late FakeVncConnection connection;
       await pumpRoute(
         tester,
-        open:
-            ({
-              required String address,
-              required int port,
-              required String user,
-              required String privateKey,
-              String? vncUsername,
-              String? password,
-              HostKeyVerifier? verifier,
-            }) async {
-              attempts++;
-              if (attempts == 1) {
-                throw const HostFailure(
-                  HostFailureKind.tunnelRefused,
-                  detail: 'administratively prohibited',
-                );
-              }
-              connection = await FakeVncConnection.open();
-              return connection;
-            },
+        open: (host, {prompt}) async {
+          attempts++;
+          if (attempts == 1) {
+            throw const HostFailure(
+              HostFailureKind.tunnelRefused,
+              detail: 'administratively prohibited',
+            );
+          }
+          connection = await FakeVncConnection.open();
+          return connection;
+        },
       );
       await tester.pumpAndSettle();
 
@@ -172,15 +151,8 @@ void main() {
   ) async {
     await pumpRoute(
       tester,
-      open: ({
-        required String address,
-        required int port,
-        required String user,
-        required String privateKey,
-        String? vncUsername,
-        String? password,
-        HostKeyVerifier? verifier,
-      }) async => throw const HostFailure.passwordNeeded('server offers 2'),
+      open: (host, {prompt}) async =>
+          throw const HostFailure.passwordNeeded('server offers 2'),
     );
     await tester.pumpAndSettle();
 
@@ -194,16 +166,8 @@ void main() {
   ) async {
     await pumpRoute(
       tester,
-      privateKey: null,
-      open: ({
-        required String address,
-        required int port,
-        required String user,
-        required String privateKey,
-        String? vncUsername,
-        String? password,
-        HostKeyVerifier? verifier,
-      }) async => throw StateError('never asked'),
+      open: (host, {prompt}) async =>
+          throw const HostFailure.keyRejected('no private key stored'),
     );
     await tester.pumpAndSettle();
 
@@ -738,15 +702,7 @@ void main() {
     late FakeVncConnection connection;
     final store = MemoryPrivateKeyStore();
     await store.write(_oak.keyId, 'PRIVATE');
-    Future<VncConnection> open({
-      required String address,
-      required int port,
-      required String user,
-      required String privateKey,
-      String? vncUsername,
-      String? password,
-      HostKeyVerifier? verifier,
-    }) async {
+    Future<VncConnection> open(Host host, {HostKeyPrompt? prompt}) async {
       connection = await FakeVncConnection.open();
       return connection;
     }
@@ -791,15 +747,7 @@ void main() {
 }
 
 VncOpener _liveOpen([void Function(FakeVncConnection)? keep]) =>
-    ({
-      required String address,
-      required int port,
-      required String user,
-      required String privateKey,
-      String? vncUsername,
-      String? password,
-      HostKeyVerifier? verifier,
-    }) async {
+    (host, {prompt}) async {
       final connection = await FakeVncConnection.open();
       keep?.call(connection);
       return connection;

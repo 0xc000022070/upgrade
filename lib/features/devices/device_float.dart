@@ -30,7 +30,8 @@ import 'package:upgrade/features/screen/host_screen.dart';
 import 'package:upgrade/features/screen/screen_controller.dart';
 import 'package:upgrade/application/screens_placement.dart';
 import 'package:upgrade/features/devices/bubble_holds.dart';
-import 'package:upgrade/features/devices/device_controllers.dart';
+import 'package:upgrade/features/devices/device_screen_controller.dart';
+import 'package:upgrade/features/devices/devices_controller.dart';
 import 'package:upgrade/features/devices/device_dock.dart';
 import 'package:upgrade/features/devices/device_screen.dart';
 import 'package:upgrade/features/devices/device_sheet.dart';
@@ -211,7 +212,6 @@ class _FloatLayerState extends ConsumerState<_FloatLayer> {
 
   void _openList() {
     _dock.summon();
-    _dock.revive();
     _attach(ref.read(screenHostsProvider));
     setState(() => _menu = true);
   }

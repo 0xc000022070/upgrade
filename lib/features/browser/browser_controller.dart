@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'package:upgrade/application/hosts/host_dial.dart';
 import 'package:upgrade/data/pinned_host_key.dart';
 import 'package:upgrade/platform/reason_lines.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
@@ -15,12 +16,7 @@ import 'package:upgrade/platform/ssh/host_links.dart';
 import 'package:upgrade/platform/ssh/socks_proxy.dart';
 
 class BrowserController extends ChangeNotifier {
-  BrowserController({
-    required this._links,
-    required this._readPrivateKey,
-    required this._keyPins,
-    required this._prompt,
-  }) {
+  BrowserController({required this._dial, required this._prompt}) {
     web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
@@ -54,9 +50,7 @@ class BrowserController extends ChangeNotifier {
       );
   }
 
-  final HostLinks _links;
-  final Future<String?> Function(String keyId) _readPrivateKey;
-  final HostKeyPins _keyPins;
+  final HostDial _dial;
   final Future<bool> Function(
     Host host,
     HostKeyOffer offer,
@@ -197,25 +191,12 @@ class BrowserController extends ChangeNotifier {
     HostLease? lease;
     SocksProxy? proxy;
     try {
-      final privateKey = await _readPrivateKey(host.keyId);
-      if (stale()) return;
-      if (privateKey == null) {
-        _fail(ReasonLine.keyRejected.on(name()));
-        return;
-      }
-      lease = await _links.lease(
-        address: host.address,
-        port: host.port,
-        user: host.user,
-        privateKey: privateKey,
-        verifier: _keyPins.verifier(
-          host.id,
-          host.hostKey,
-          prompt: (offer, pinned) => stale()
-              ? Future.value(false)
-              : _prompt(_network ?? host, offer, pinned),
-        ),
-        use: HostUse.browser,
+      lease = await _dial(
+        host,
+        HostUse.browser,
+        prompt: (offer, pinned) => stale()
+            ? Future.value(false)
+            : _prompt(_network ?? host, offer, pinned),
       );
       if (stale()) return;
       proxy = await SocksProxy.bind(lease.client);

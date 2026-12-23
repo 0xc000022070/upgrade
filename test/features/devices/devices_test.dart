@@ -22,16 +22,16 @@ import 'package:upgrade/design/theme.dart';
 import 'package:upgrade/design/tokens.dart';
 import 'package:upgrade/application/screens_placement.dart';
 import 'package:upgrade/features/devices/bubble_holds.dart';
-import 'package:upgrade/features/devices/device_controllers.dart';
 import 'package:upgrade/features/devices/device_dock.dart';
 import 'package:upgrade/features/devices/device_float.dart';
+import 'package:upgrade/features/devices/device_screen_controller.dart';
+import 'package:upgrade/features/devices/devices_controller.dart';
 import 'package:upgrade/features/devices/screens_action.dart';
 import 'package:upgrade/features/screen/screen_controller.dart';
 import 'package:upgrade/features/screen/screen_preview.dart';
 import 'package:upgrade/platform/channels.dart';
 import 'package:upgrade/platform/devices/device_link.dart';
 import 'package:upgrade/platform/herdr/herdr_client.dart';
-import 'package:upgrade/platform/ssh/host_keys.dart';
 import 'package:upgrade/platform/ssh/keys.dart';
 import 'package:upgrade/platform/vnc/vnc_tunnel.dart';
 
@@ -121,7 +121,6 @@ class FakeDeviceLink implements DeviceLink {
   int readsOf(String part) =>
       reads.where((command) => command.contains(part)).length;
 
-  @override
   bool closed = false;
 
   @override
@@ -175,13 +174,7 @@ DeviceDock _dock(WidgetTester tester) =>
         .read(deviceDockProvider);
 
 DeviceLinkOpener _opener(FakeDeviceLink link) =>
-    ({
-      required String address,
-      required int port,
-      required String user,
-      required String privateKey,
-      HostKeyVerifier? verifier,
-    }) async => link;
+    (_) => link;
 
 List<int> _header(String line) => latin1.encode('$line\n');
 
@@ -368,14 +361,7 @@ void main() {
       group: (host, dock) => DevicesController(
         host: host,
         dock: dock,
-        readPrivateKey: (_) async => null,
-        open: ({
-          required address,
-          required port,
-          required user,
-          required privateKey,
-          required verifier,
-        }) => Completer<DeviceLink>().future,
+        open: (_) => FakeDeviceLink(const []),
       ),
       desktopOf: (_) => throw UnimplementedError(),
       browserOf: () => throw UnimplementedError(),
@@ -402,33 +388,49 @@ void main() {
     expect(told, 1);
   });
 
+  test('a moved host is dialled where it was last saved', () async {
+    late Host Function() dialled;
+    final dock = DeviceDock(
+      group: (host, dock) => DevicesController(
+        host: host,
+        dock: dock,
+        open: (host) {
+          dialled = host;
+          return _hostLink();
+        },
+      ),
+      desktopOf: (_) => throw UnimplementedError(),
+      browserOf: () => throw UnimplementedError(),
+    );
+    addTearDown(dock.dispose);
+    dock.attach(const [_pine]);
+    await Future<void>.delayed(Duration.zero);
+
+    dock.syncHosts(const [
+      Host(
+        id: 'h1',
+        name: 'pine',
+        address: '10.0.2.9',
+        port: 22,
+        user: 'developer',
+        keyId: 'k1',
+      ),
+    ]);
+
+    expect(dialled().address, '10.0.2.9');
+  });
+
   test('a deleted host ends its stream, desktop and link', () async {
     final links = {_pine.id: _hostLink(), _oak.id: _hostLink()};
     final dock = DeviceDock(
       group: (host, dock) => DevicesController(
         host: host,
         dock: dock,
-        readPrivateKey: (_) async => 'PRIVATE',
-        open: ({
-          required address,
-          required port,
-          required user,
-          required privateKey,
-          required verifier,
-        }) async => links[host.id]!,
+        open: (_) => links[host.id]!,
       ),
       desktopOf: (host) => HostScreenController(
         host: host,
-        readPrivateKey: (_) async => null,
-        open: ({
-          required address,
-          required port,
-          required user,
-          required privateKey,
-          vncUsername,
-          password,
-          required verifier,
-        }) => Completer<VncConnection>().future,
+        open: (host, {prompt}) => Completer<VncConnection>().future,
       ),
       browserOf: () => throw UnimplementedError(),
     );
@@ -454,81 +456,107 @@ void main() {
     expect(links[_oak.id]!.closed, isFalse);
   });
 
-  test('a failed list keeps the link a stream rides', () async {
-    final link = _hostLink();
-    final links = [link];
+  test('RETRY on a desktop dials the host as it was last saved', () async {
+    final dialled = <(String, String?)>[];
     final dock = DeviceDock(
-      group: (host, dock) => DevicesController(
+      group: (_, _) => throw UnimplementedError(),
+      desktopOf: (host) => HostScreenController(
         host: host,
-        dock: dock,
-        readPrivateKey: (_) async => 'PRIVATE',
-        open: ({
-          required address,
-          required port,
-          required user,
-          required privateKey,
-          required verifier,
-        }) async => links.last,
+        open: (host, {prompt}) async {
+          dialled.add((host.address, host.vncPassword));
+          throw const HostFailure.unreachable('103');
+        },
       ),
-      desktopOf: (_) => throw UnimplementedError(),
       browserOf: () => throw UnimplementedError(),
     );
     addTearDown(dock.dispose);
-    dock.attach(const [_pine]);
-    await Future<void>.delayed(Duration.zero);
-    dock
-      ..summon()
-      ..select(dock.groups.single, _pixel);
+    dock.watchDesktop(_pine);
     await Future<void>.delayed(Duration.zero);
 
-    link.listError = const HostFailure.unreachable('adb: not found');
-    await dock.groups.single.refresh();
+    dock.syncHosts(const [
+      Host(
+        id: 'h1',
+        name: 'pine',
+        address: '10.0.2.9',
+        port: 22,
+        user: 'developer',
+        keyId: 'k1',
+        vncPassword: 'new',
+      ),
+    ]);
+    await dock.desktop!.controller.connect();
 
-    expect(dock.groups.single.phase, isA<DevicesFailed>());
-    expect(link.closed, isFalse);
-    expect(link.frameStreams.single.hasListener, isTrue);
-
-    final fresh = _hostLink();
-    links.add(fresh);
-    await dock.groups.single.refresh();
-    expect(dock.groups.single.phase, isA<DevicesListed>());
-    expect(link.closed, isFalse);
-
-    dock.endDevice();
-    expect(link.closed, isTrue);
-    expect(fresh.closed, isFalse);
+    expect(dialled.last, ('10.0.2.9', 'new'));
   });
 
-  test('a link that closes as it opens fails the list', () async {
-    final link = _hostLink();
-    final group = DevicesController(
-      host: _pine,
-      dock: DeviceDock(
-        group: (_, _) => throw UnimplementedError(),
+  test(
+    'RETRY on a lost stream leaves a boot on the same host running',
+    () async {
+      final link = _hostLink();
+      final boot = link.held[_bootPart] = Completer<String>();
+      final dock = DeviceDock(
+        group: (host, dock) =>
+            DevicesController(host: host, dock: dock, open: (_) => link),
         desktopOf: (_) => throw UnimplementedError(),
         browserOf: () => throw UnimplementedError(),
-      ),
-      readPrivateKey: (_) async => 'key',
-      open:
-          ({
-            required address,
-            required port,
-            required user,
-            required privateKey,
-            required verifier,
-          }) async {
-            await link.close();
-            return link;
-          },
-    );
-    addTearDown(group.dispose);
+      );
+      addTearDown(dock.dispose);
+      dock.attach(const [_pine]);
+      await Future<void>.delayed(Duration.zero);
+      final group = dock.groups.single;
+      dock
+        ..summon()
+        ..select(group, _pixel);
+      await Future<void>.delayed(Duration.zero);
+      unawaited(
+        group.boot(
+          const StoppedDevice(
+            kind: DeviceKind.android,
+            id: 'Pixel_9',
+            name: 'Pixel 9',
+          ),
+          cold: false,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
 
-    await group.refresh();
+      link.frameStreams.single.addError(const HostFailure.unreachable('103'));
+      await Future<void>.delayed(Duration.zero);
+      await dock.session!.controller.retry();
+      await Future<void>.delayed(Duration.zero);
 
-    expect(group.phase, isA<DevicesFailed>());
-  });
+      expect(group.boots.single, isA<BootRunning>());
+      boot.complete('B emulator-5556\n');
+    },
+  );
 
-  test('a failed list keeps the link a boot still runs on', () async {
+  test(
+    'a failed list leaves the stream it shares a link with running',
+    () async {
+      final link = _hostLink();
+      final dock = DeviceDock(
+        group: (host, dock) =>
+            DevicesController(host: host, dock: dock, open: (_) => link),
+        desktopOf: (_) => throw UnimplementedError(),
+        browserOf: () => throw UnimplementedError(),
+      );
+      addTearDown(dock.dispose);
+      dock.attach(const [_pine]);
+      await Future<void>.delayed(Duration.zero);
+      dock
+        ..summon()
+        ..select(dock.groups.single, _pixel);
+      await Future<void>.delayed(Duration.zero);
+
+      link.listError = const HostFailure.unreachable('adb: not found');
+      await dock.groups.single.refresh();
+
+      expect(dock.groups.single.phase, isA<DevicesFailed>());
+      expect(link.frameStreams.single.hasListener, isTrue);
+    },
+  );
+
+  test('a failed list leaves a boot running', () async {
     final link = _hostLink();
     final boot = link.held[_bootPart] = Completer<String>();
     final group = DevicesController(
@@ -538,14 +566,7 @@ void main() {
         desktopOf: (_) => throw UnimplementedError(),
         browserOf: () => throw UnimplementedError(),
       ),
-      readPrivateKey: (_) async => 'key',
-      open: ({
-        required address,
-        required port,
-        required user,
-        required privateKey,
-        required verifier,
-      }) async => link,
+      open: (_) => link,
     );
     addTearDown(group.dispose);
     await group.refresh();
@@ -562,15 +583,14 @@ void main() {
     link.listError = const HostFailure.unreachable('adb: not found');
     await group.refresh();
     expect(group.phase, isA<DevicesFailed>());
-    expect(link.closed, isFalse);
+    expect(group.boots.single, isA<BootRunning>());
 
     boot.complete('B emulator-5556\n');
     await booting;
     expect(group.boots, isEmpty);
-    expect(link.closed, isTrue);
   });
 
-  test('a failed relist keeps the link a refresh still lists on', () async {
+  test('a failed relist leaves a refresh still listing', () async {
     final link = _hostLink();
     final group = DevicesController(
       host: _pine,
@@ -579,14 +599,7 @@ void main() {
         desktopOf: (_) => throw UnimplementedError(),
         browserOf: () => throw UnimplementedError(),
       ),
-      readPrivateKey: (_) async => 'key',
-      open: ({
-        required address,
-        required port,
-        required user,
-        required privateKey,
-        required verifier,
-      }) async => link,
+      open: (_) => link,
     );
     addTearDown(group.dispose);
     await group.refresh();
@@ -596,34 +609,10 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     link.listError = const HostFailure.unreachable('adb: not found');
     await group.shutDown(_pixel);
-    expect(link.closed, isFalse);
 
     listed.complete(const [_pixel]);
     await refreshing;
     expect(group.phase, isA<DevicesListed>());
-  });
-
-  test('a link closes on its last release, and at once when discarded', () {
-    final link = _hostLink();
-    final first = LinkHold.open(link);
-    final second = first.share()!;
-
-    first
-      ..release()
-      ..release();
-    expect(link.closed, isFalse);
-    expect(first.share(), isNull);
-    second.release();
-    expect(link.closed, isTrue);
-    expect(second.share(), isNull);
-
-    final next = _hostLink();
-    final held = LinkHold.open(next);
-    final other = held.share()!;
-    held.discard();
-    expect(next.closed, isTrue);
-    expect(other.share(), isNull);
-    other.release();
   });
 
   test('frames survive being cut anywhere and keepalives vanish', () async {
@@ -685,7 +674,7 @@ void main() {
   test('a drag is clamped into what input swipe is told', () async {
     final link = FakeDeviceLink(const []);
     final controller = DeviceScreenController(
-      hostName: 'pine',
+      host: () => _pine,
       link: link,
       device: _pixel,
     )..start();
@@ -785,24 +774,14 @@ void main() {
   });
 
   testWidgets('a connection that fails says why on the bar', (tester) async {
-    final link = FakeDeviceLink(const [_pixel]);
-    var calls = 0;
-    Future<DeviceLink> open({
-      required String address,
-      required int port,
-      required String user,
-      required String privateKey,
-      HostKeyVerifier? verifier,
-    }) async {
-      if (calls++ == 0) throw const HostFailure.unreachable('refused');
-      return link;
-    }
-
-    await _pump(tester, open);
+    final link = FakeDeviceLink(const [_pixel])
+      ..listError = const HostFailure.unreachable('refused');
+    await _pump(tester, _opener(link));
     await _open(tester);
     expect(find.text('pine unreachable'), findsOneWidget);
     expect(link.frameStreams, isEmpty);
 
+    link.listError = null;
     await tester.tap(find.text('pine unreachable'));
     await _settle(tester);
     expect(find.text('pine unreachable'), findsNothing);
@@ -814,13 +793,7 @@ void main() {
       'stream', (tester) async {
     final pine = FakeDeviceLink(const [_pixel]);
     final oak = FakeDeviceLink(const [_iphone]);
-    Future<DeviceLink> open({
-      required String address,
-      required int port,
-      required String user,
-      required String privateKey,
-      HostKeyVerifier? verifier,
-    }) async => address == _oak.address ? oak : pine;
+    DeviceLink open(Host Function() host) => host().id == _oak.id ? oak : pine;
 
     await _pump(tester, open, hosts: const [_pine, _oak]);
     await _open(tester);
@@ -871,13 +844,7 @@ void main() {
   ) async {
     final pine = FakeDeviceLink(const [_pixel]);
     final oak = FakeDeviceLink(const [_iphone]);
-    Future<DeviceLink> open({
-      required String address,
-      required int port,
-      required String user,
-      required String privateKey,
-      HostKeyVerifier? verifier,
-    }) async => address == _oak.address ? oak : pine;
+    DeviceLink open(Host Function() host) => host().id == _oak.id ? oak : pine;
     final remembers = <String>[];
 
     await _pump(
@@ -972,7 +939,7 @@ void main() {
   test('a paused stream stays paused when the app comes back', () async {
     final link = FakeDeviceLink(const []);
     final controller = DeviceScreenController(
-      hostName: 'pine',
+      host: () => _pine,
       link: link,
       device: _pixel,
     )..start();
@@ -1462,170 +1429,67 @@ void main() {
     expect(link.frameStreams.last.hasListener, isTrue);
   });
 
-  group('a connection the phone dropped', () {
-    late List<FakeDeviceLink> links;
-    late int dials;
+  group('a stream the host stopped answering', () {
+    late FakeDeviceLink link;
 
     Future<void> window(WidgetTester tester) async {
-      links = [
-        FakeDeviceLink(const [_pixel]),
-        FakeDeviceLink(const [_pixel]),
-      ];
-      dials = 0;
-      Future<DeviceLink> open({
-        required String address,
-        required int port,
-        required String user,
-        required String privateKey,
-        HostKeyVerifier? verifier,
-      }) async => links[dials++];
-
-      await _pump(tester, open);
+      link = FakeDeviceLink(const [_pixel]);
+      await _pump(tester, _opener(link));
       await _pick(tester, _pixel);
-      await _live(tester, links.first);
     }
 
-    void hide(WidgetTester tester) => _lifecycle(tester, const [
-      AppLifecycleState.inactive,
-      AppLifecycleState.hidden,
-    ]);
+    Future<void> drop(WidgetTester tester) async {
+      link.frameStreams.last.addError(const HostFailure.unreachable('103'));
+      await _settle(tester);
+    }
 
-    void show(WidgetTester tester) => _lifecycle(tester, const [
-      AppLifecycleState.inactive,
-      AppLifecycleState.resumed,
-    ]);
-
-    testWidgets('while the app was hidden is dialled again on return', (
-      tester,
-    ) async {
-      addTearDown(() => show(tester));
+    testWidgets('on return to the app is started again once', (tester) async {
       await window(tester);
-      hide(tester);
+      await _live(tester, link);
+      _lifecycle(tester, const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+      ]);
       await tester.pump();
-      links.first.closed = true;
-      show(tester);
-      await _settle(tester);
-
-      expect(dials, 2);
-      expect(links.first.frameStreams, hasLength(1));
-      expect(links.last.frameStreams.single.hasListener, isTrue);
-    });
-
-    testWidgets('and only noticed on return is dialled again once', (
-      tester,
-    ) async {
-      addTearDown(() => show(tester));
-      await window(tester);
-      hide(tester);
+      _lifecycle(tester, const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]);
       await tester.pump();
-      show(tester);
-      await tester.pump();
-      links.first.frameStreams.last.addError(
-        const HostFailure.unreachable('103'),
-      );
-      await _settle(tester);
+      expect(link.frameStreams, hasLength(2));
 
-      expect(dials, 2);
-      expect(links.last.frameStreams.single.hasListener, isTrue);
+      await drop(tester);
+      expect(link.frameStreams, hasLength(3));
+      expect(link.frameStreams.last.hasListener, isTrue);
 
-      links.last.frameStreams.last.addError(
-        const HostFailure.unreachable('103'),
-      );
-      await _settle(tester);
-      expect(dials, 2);
+      await drop(tester);
+      expect(link.frameStreams, hasLength(3));
       expect(find.byKey(const ValueKey('device-float-failed')), findsOneWidget);
     });
 
-    testWidgets('is marked on the frozen frame, and RETRY dials again', (
+    testWidgets('is marked on the frozen frame, and RETRY starts it again', (
       tester,
     ) async {
       await window(tester);
-      links.first.frameStreams.last.addError(
-        const HostFailure.unreachable('103'),
-      );
-      await _settle(tester);
+      await _live(tester, link);
+      await drop(tester);
       expect(find.byKey(const ValueKey('device-float-failed')), findsOneWidget);
-      expect(dials, 1);
+      expect(link.frameStreams, hasLength(1));
 
       await _tapKey(tester, _floatKey);
       await tester.tap(find.text('RETRY'));
       await _settle(tester);
 
-      expect(dials, 2);
-      expect(links.last.frameStreams.single.hasListener, isTrue);
-      expect(links.first.closed, isTrue);
-      expect(links.last.closed, isFalse);
+      expect(link.frameStreams, hasLength(2));
+      expect(link.frameStreams.last.hasListener, isTrue);
+      expect(link.closed, isFalse);
     });
 
-    testWidgets('before the first frame of a new window is not redialled', (
-      tester,
-    ) async {
-      links = [
-        FakeDeviceLink(const [_pixel]),
-        FakeDeviceLink(const [_pixel]),
-      ];
-      dials = 0;
-      Future<DeviceLink> open({
-        required String address,
-        required int port,
-        required String user,
-        required String privateKey,
-        HostKeyVerifier? verifier,
-      }) async => links[dials++];
-
-      await _pump(tester, open);
-      await _pick(tester, _pixel);
-      links.first.frameStreams.last.addError(
-        const HostFailure.unreachable('103'),
-      );
-      await _settle(tester);
-
-      expect(dials, 1);
-      expect(links.first.frameStreams, hasLength(1));
-    });
-
-    testWidgets('is not what a failed capture is, so RETRY keeps the link', (
-      tester,
-    ) async {
+    testWidgets('before its first frame is not started again', (tester) async {
       await window(tester);
-      links.first.frameStreams.last.addError(const DeviceCaptureFailed('x'));
-      await _settle(tester);
+      await drop(tester);
 
-      await _tapKey(tester, _floatKey);
-      await tester.tap(find.text('RETRY'));
-      await _settle(tester);
-
-      expect(dials, 1);
-      expect(links.first.frameStreams, hasLength(2));
-    });
-
-    testWidgets('under the bubble alone is dialled again on return', (
-      tester,
-    ) async {
-      addTearDown(() => show(tester));
-      links = [
-        FakeDeviceLink(const [_pixel]),
-        FakeDeviceLink(const [_pixel]),
-      ];
-      dials = 0;
-      Future<DeviceLink> open({
-        required String address,
-        required int port,
-        required String user,
-        required String privateKey,
-        HostKeyVerifier? verifier,
-      }) async => links[dials++];
-
-      await _pump(tester, open);
-      hide(tester);
-      await tester.pump();
-      links.first.closed = true;
-      show(tester);
-      await _settle(tester);
-      await _pick(tester, _pixel);
-
-      expect(dials, 2);
-      expect(links.last.frameStreams.single.hasListener, isTrue);
+      expect(link.frameStreams, hasLength(1));
     });
   });
 
@@ -2265,15 +2129,7 @@ void main() {
 
     VncOpener vnc({String name = 'oak'}) {
       connections = [];
-      return ({
-        required String address,
-        required int port,
-        required String user,
-        required String privateKey,
-        String? vncUsername,
-        String? password,
-        HostKeyVerifier? verifier,
-      }) async {
+      return (host, {prompt}) async {
         final connection = await FakeVncConnection.open(name: name);
         connections.add(connection);
         return connection;
@@ -2316,15 +2172,7 @@ void main() {
         tester,
         _opener(FakeDeviceLink(const [])),
         desktops: const [_pine],
-        vnc: ({
-          required String address,
-          required int port,
-          required String user,
-          required String privateKey,
-          String? vncUsername,
-          String? password,
-          HostKeyVerifier? verifier,
-        }) => dial.future,
+        vnc: (host, {prompt}) => dial.future,
       );
       await _open(tester);
       await _tapKey(tester, desktopTab);

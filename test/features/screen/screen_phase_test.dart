@@ -19,25 +19,14 @@ const _oak = Host(
   keyId: 'k1',
 );
 
-Future<VncConnection> _unreachable({
-  required String address,
-  required int port,
-  required String user,
-  required String privateKey,
-  String? vncUsername,
-  String? password,
-  HostKeyVerifier? verifier,
-}) async => throw const HostFailure(HostFailureKind.unreachable);
+Future<VncConnection> _unreachable(Host host, {HostKeyPrompt? prompt}) async =>
+    throw const HostFailure(HostFailureKind.unreachable);
 
 void main() {
   test(
     'a dial that has not answered yet is connecting, and carries no reason',
     () {
-      final controller = HostScreenController(
-        host: _oak,
-        readPrivateKey: (_) async => 'PRIVATE',
-        open: _unreachable,
-      );
+      final controller = HostScreenController(host: _oak, open: _unreachable);
       addTearDown(controller.dispose);
 
       expect(controller.phase, isA<ScreenConnecting>());
@@ -45,26 +34,18 @@ void main() {
   );
 
   test('a failure puts its worded line on the phase itself', () async {
-    final controller = HostScreenController(
-      host: _oak,
-      readPrivateKey: (_) async => null,
-      open: _unreachable,
-    );
+    final controller = HostScreenController(host: _oak, open: _unreachable);
     addTearDown(controller.dispose);
 
     await controller.connect();
 
     final phase = controller.phase;
     expect(phase, isA<ScreenFailed>());
-    expect((phase as ScreenFailed).reason, 'key rejected');
+    expect((phase as ScreenFailed).reason, 'oak unreachable');
   });
 
   test('a retry goes back to connecting and drops the line with it', () async {
-    final controller = HostScreenController(
-      host: _oak,
-      readPrivateKey: (_) async => null,
-      open: _unreachable,
-    );
+    final controller = HostScreenController(host: _oak, open: _unreachable);
     addTearDown(controller.dispose);
 
     await controller.connect();
@@ -81,20 +62,10 @@ void main() {
       final dials = <Completer<VncConnection>>[];
       final controller = HostScreenController(
         host: _oak,
-        readPrivateKey: (_) async => 'PRIVATE',
-        open:
-            ({
-              required address,
-              required port,
-              required user,
-              required privateKey,
-              vncUsername,
-              password,
-              required verifier,
-            }) {
-              dials.add(Completer());
-              return dials.last.future;
-            },
+        open: (host, {prompt}) {
+          dials.add(Completer());
+          return dials.last.future;
+        },
       );
       addTearDown(controller.dispose);
       unawaited(controller.connect());
@@ -121,28 +92,18 @@ void main() {
     var dials = 0;
     final controller = HostScreenController(
       host: _oak,
-      readPrivateKey: (_) async => 'PRIVATE',
       prompt: (offer, pinned) {
         asked.add(Completer());
         return asked.last.future;
       },
-      open:
-          ({
-            required address,
-            required port,
-            required user,
-            required privateKey,
-            vncUsername,
-            password,
-            required verifier,
-          }) async {
-            dials++;
-            await verifier.prompt!(
-              const HostKeyOffer(type: 'ssh-ed25519', fingerprint: 'SHA256:x'),
-              null,
-            );
-            throw const HostFailure(HostFailureKind.unreachable);
-          },
+      open: (host, {prompt}) async {
+        dials++;
+        await prompt!(
+          const HostKeyOffer(type: 'ssh-ed25519', fingerprint: 'SHA256:x'),
+          null,
+        );
+        throw const HostFailure(HostFailureKind.unreachable);
+      },
     );
     addTearDown(controller.dispose);
     unawaited(controller.connect());

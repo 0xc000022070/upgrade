@@ -6,7 +6,7 @@ import 'package:upgrade/features/browser/browser_controller.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/features/browser/browser_prefs.dart';
 import 'package:upgrade/features/devices/device_dock.dart';
-import 'package:upgrade/platform/ssh/host_keys.dart';
+import 'package:upgrade/platform/ssh/host_failure.dart';
 import 'package:upgrade/platform/ssh/host_links.dart';
 import 'package:upgrade/platform/channels.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart'
@@ -22,9 +22,7 @@ void main() {
     stubBrowserProxy();
     final web = FakeWebViewPlatform();
     final browser = BrowserController(
-      links: HostLinks(),
-      readPrivateKey: (_) async => null,
-      keyPins: HostKeyPins(store: (_, _) async {}, forget: (_) async {}),
+      dial: (_, _, {prompt}) async => throw const HostFailure.unreachable('x'),
       prompt: (_, _, _) async => false,
     );
     addTearDown(browser.dispose);
@@ -46,11 +44,9 @@ void main() {
           (call) async => proxy.add(call.arguments),
         );
     final web = FakeWebViewPlatform();
-    final key = Completer<String?>();
+    final landing = Completer<HostLease>();
     final browser = BrowserController(
-      links: HostLinks(),
-      readPrivateKey: (_) => key.future,
-      keyPins: HostKeyPins(store: (_, _) async {}, forget: (_) async {}),
+      dial: (_, _, {prompt}) => landing.future,
       prompt: (_, _, _) async => false,
     );
     addTearDown(browser.dispose);
@@ -71,7 +67,7 @@ void main() {
     expect(web.reloads, 0);
     expect(go(), NavigationDecision.prevent);
 
-    key.complete(null);
+    landing.completeError(const HostFailure.unreachable('x'));
     await pumpEventQueue();
     expect(browser.word, 'FAILED');
     expect(browser.address.text, 'http://example.com');
@@ -83,17 +79,15 @@ void main() {
     () async {
       stubBrowserProxy();
       FakeWebViewPlatform();
-      var reads = 0;
+      final dialled = <String>[];
       final dock = DeviceDock(
         group: (_, _) => throw UnimplementedError(),
         desktopOf: (_) => throw UnimplementedError(),
         browserOf: () => BrowserController(
-          links: HostLinks(),
-          readPrivateKey: (_) async {
-            reads++;
-            return null;
+          dial: (host, _, {prompt}) async {
+            dialled.add(host.address);
+            throw const HostFailure.unreachable('x');
           },
-          keyPins: HostKeyPins(store: (_, _) async {}, forget: (_) async {}),
           prompt: (_, _, _) async => false,
         ),
       );
@@ -111,7 +105,7 @@ void main() {
       );
       dock.syncHosts(const [renamed]);
       expect(browser.network, same(renamed));
-      expect(reads, 1);
+      expect(dialled, [pine.address]);
 
       const moved = Host(
         id: 'h1',
@@ -124,7 +118,7 @@ void main() {
       dock.syncHosts(const [moved]);
       await pumpEventQueue();
       expect(browser.network, same(moved));
-      expect(reads, 2);
+      expect(dialled, [pine.address, moved.address]);
       expect(browser.word, 'FAILED');
 
       dock.syncHosts(const []);
@@ -137,15 +131,13 @@ void main() {
   test('a dial that is replaced or cannot read its key never hangs', () async {
     stubBrowserProxy();
     FakeWebViewPlatform();
-    final key = Completer<String?>();
-    var reads = 0;
+    final landing = Completer<HostLease>();
+    var dials = 0;
     final browser = BrowserController(
-      links: HostLinks(),
-      readPrivateKey: (_) {
-        reads++;
-        return key.future;
+      dial: (_, _, {prompt}) {
+        dials++;
+        return landing.future;
       },
-      keyPins: HostKeyPins(store: (_, _) async {}, forget: (_) async {}),
       prompt: (_, _, _) async => false,
     );
     addTearDown(browser.dispose);
@@ -153,16 +145,14 @@ void main() {
     final dial = browser.use(pine);
     await pumpEventQueue();
     await browser.use(null);
-    key.complete(null);
+    landing.completeError(const HostFailure.unreachable('x'));
     await dial;
-    expect(reads, 1);
+    expect(dials, 1);
     expect(browser.reason, isNull);
     expect(browser.word, 'THIS PHONE');
 
     final failing = BrowserController(
-      links: HostLinks(),
-      readPrivateKey: (_) async => throw StateError('keystore locked'),
-      keyPins: HostKeyPins(store: (_, _) async {}, forget: (_) async {}),
+      dial: (_, _, {prompt}) async => throw StateError('keystore locked'),
       prompt: (_, _, _) async => false,
     );
     addTearDown(failing.dispose);

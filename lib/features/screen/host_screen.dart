@@ -15,7 +15,6 @@ import 'package:upgrade/design/components/panel.dart';
 import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/platform/files/gallery.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
-import 'package:upgrade/platform/vnc/vnc_tunnel.dart';
 import 'package:upgrade/features/devices/device_dock.dart';
 import 'package:upgrade/features/hosts/host_key_sheet.dart';
 import 'package:upgrade/features/settings/host_form_screen.dart';
@@ -109,10 +108,8 @@ class _HostScreenRouteState extends ConsumerState<HostScreenRoute> {
         shared ??
         HostScreenController(
           host: widget.host,
-          readPrivateKey: ref.read(ed25519KeysProvider).privateKey,
-          keyPins: ref.read(hostKeyPinsProvider),
           prompt: _askHostKey,
-          open: widget.open ?? VncTunnel(ref.read(hostLinksProvider)).open,
+          open: widget.open ?? ref.read(vncOpenerProvider),
         );
     // Back only on the wake signal, after the pool wakes; sleeping links refuse the tunnel.
     ref.listenManual<bool>(appVisibleProvider, (_, visible) {

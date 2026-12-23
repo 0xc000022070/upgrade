@@ -141,7 +141,11 @@ class HostKeyPins {
     HostKeyPrompt? prompt,
   }) => HostKeyVerifier(
     pinned: _run[hostId] ?? stored,
-    prompt: prompt,
+    prompt: prompt == null
+        ? null
+        : (offer, known) async =>
+              (_run[hostId]?.matches(offer.type, offer.fingerprint) ?? false) ||
+              await prompt(offer, known),
     pin: (key) async {
       _run[hostId] = key;
       await _store(hostId, key);

@@ -13,7 +13,6 @@ import 'package:upgrade/platform/ssh/keys.dart';
 import 'package:upgrade/platform/vnc/rfb_client.dart';
 import 'package:upgrade/platform/vnc/rfb_messages.dart';
 import 'package:upgrade/platform/vnc/vnc_tunnel.dart';
-import 'package:upgrade/platform/ssh/host_keys.dart';
 import 'package:upgrade/application/providers.dart';
 
 import '../../support/vnc_channel.dart';
@@ -67,15 +66,7 @@ class _FakeConnection implements VncConnection {
 }
 
 VncOpener _opener(_FakeConnection connection) =>
-    ({
-      required String address,
-      required int port,
-      required String user,
-      required String privateKey,
-      String? vncUsername,
-      String? password,
-      HostKeyVerifier? verifier,
-    }) async => connection;
+    (host, {prompt}) async => connection;
 
 /// Decoding is real async, which the fake clock a widget test runs on never advances.
 Future<void> _until(bool Function() done) async {
@@ -93,7 +84,6 @@ void main() {
       final connection = await _FakeConnection.open();
       final controller = HostScreenController(
         host: _oak,
-        readPrivateKey: (_) async => 'PRIVATE',
         open: _opener(connection),
       );
       addTearDown(controller.dispose);

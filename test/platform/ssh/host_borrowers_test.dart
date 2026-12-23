@@ -45,14 +45,15 @@ final _host = Host(
   hostKey: _pin,
 );
 
-Future<HostLease> _lease(HostLinks links) => links.lease(
-  address: '10.0.0.2',
-  port: 22,
-  user: 'dev',
-  privateKey: 'key',
-  verifier: _pinned,
-  use: HostUse.send,
-);
+Future<HostLease> _lease(HostLinks links, {HostUse use = HostUse.send}) =>
+    links.lease(
+      address: '10.0.0.2',
+      port: 22,
+      user: 'dev',
+      privateKey: 'key',
+      verifier: _pinned,
+      use: use,
+    );
 
 FakeRunReply _ok(String _) => (exitCode: 0, stdout: '', stderr: '');
 
@@ -67,6 +68,21 @@ void _ended(FakeLinkClient client) {
     expect(session.signals, contains(SSHSignal.TERM));
   }
 }
+
+Future<ProviderContainer> _scheduler(HostLinks links) async {
+  final keys = MemoryPrivateKeyStore();
+  await keys.write('k1', 'key');
+  return ProviderContainer(
+    retry: noRetry,
+    overrides: [
+      privateKeyStoreProvider.overrideWithValue(keys),
+      hostLinksProvider.overrideWithValue(links),
+    ],
+  );
+}
+
+Future<Map<String, Object?>> _schedule(ProviderContainer container) =>
+    container.read(schedulerTransportProvider)(_host, 'scope', 'list', {});
 
 class _LostAnswers implements DaemonLink {
   @override
@@ -87,21 +103,6 @@ class _LostAnswers implements DaemonLink {
     required String body,
   }) async => throw const DaemonFailed('lost', sent: true);
 }
-
-Future<ProviderContainer> _scheduler(HostLinks links) async {
-  final keys = MemoryPrivateKeyStore();
-  await keys.write('k1', 'key');
-  return ProviderContainer(
-    retry: noRetry,
-    overrides: [
-      privateKeyStoreProvider.overrideWithValue(keys),
-      hostLinksProvider.overrideWithValue(links),
-    ],
-  );
-}
-
-Future<Map<String, Object?>> _schedule(ProviderContainer container) =>
-    container.read(schedulerTransportProvider)(_host, 'scope', 'list', {});
 
 void main() {
   group('one-shots', () {
@@ -413,12 +414,8 @@ void main() {
               privateKey: 'key',
               verifier: _pinned,
             );
-        final screen = VncTunnel(links).open(
-          address: '10.0.0.2',
-          port: 22,
-          user: 'dev',
-          privateKey: 'key',
-          verifier: _pinned,
+        final screen = const VncTunnel().open(
+          await _lease(links, use: HostUse.vnc),
         );
         await pumpEventQueue();
         dial.clients.last.forwards.single.wire.feed(serverHandshake());
@@ -460,7 +457,7 @@ void main() {
         );
         herdr.close();
 
-        final devices = DeviceSsh.leasing((_) => _lease(links));
+        final devices = DeviceSsh((_) => _lease(links));
         await expectLater(
           devices.list(),
           throwsA(isFailureOf(HostFailureKind.busy)),
