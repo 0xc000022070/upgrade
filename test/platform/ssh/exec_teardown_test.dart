@@ -31,7 +31,7 @@ void main() {
 
       await expectLater(
         herdr.engine(const {}, within: const Duration(milliseconds: 20)),
-        throwsA(isA<TimeoutException>()),
+        throwsA(isFailureOf(HostFailureKind.timedOut)),
       );
 
       expect(session.signals, [SSHSignal.TERM]);

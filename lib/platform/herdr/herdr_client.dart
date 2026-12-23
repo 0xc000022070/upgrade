@@ -499,14 +499,16 @@ class HerdrSession {
   @visibleForTesting
   HerdrSession.over(SSHSocket socket, this._client)
     : _target = null,
+      _daemons = EngineDaemons.shared,
       _letGo = (() => unawaited(closeSsh(_client, socket))),
       _execute = ((command) => _client.execute(command)),
       _bulk = ((command) => _client.execute(command)),
       _sftp = (() async => HostSftp(await _client.sftp())),
       _gone = (() => _client.isClosed);
 
-  HerdrSession.borrowed(HostLease lease)
+  HerdrSession.borrowed(HostLease lease, {EngineDaemons? daemons})
     : _client = lease.client,
+      _daemons = daemons ?? EngineDaemons.shared,
       _target = lease.target,
       _letGo = lease.release,
       _execute = ((command) => lease.execute(command)),
@@ -516,6 +518,7 @@ class HerdrSession {
 
   final SSHClient _client;
   final HostTarget? _target;
+  final EngineDaemons _daemons;
   final void Function() _letGo;
   final Future<SSHSession> Function(String command) _execute;
   final Future<SSHSession> Function(String command) _bulk;
@@ -532,14 +535,26 @@ class HerdrSession {
   /// method lists sessions. The stream ends on a dropped connection.
   Stream<List<AgentSnapshot>> watch() => _AgentWatch(this).stream;
 
+  /// A request whose answer was lost may still have run, so it is not sent again.
   Future<Object?> engine(
     Map<String, Object?> request, {
     Duration? within,
   }) async {
+    try {
+      return await guardHost(() => _engine(request, within));
+    } on DaemonFailed catch (error) {
+      throw HostFailure.unreachable('$error');
+    }
+  }
+
+  Future<Object?> _engine(
+    Map<String, Object?> request,
+    Duration? within,
+  ) async {
     final target = _target;
     final answer = target == null
         ? null
-        : await EngineDaemons.shared.call(
+        : await _daemons.call(
             address: target.address,
             user: target.user,
             body: jsonEncode(request),

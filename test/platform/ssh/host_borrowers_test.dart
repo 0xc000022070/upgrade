@@ -11,6 +11,7 @@ import 'package:upgrade/data/enums.dart';
 import 'package:upgrade/data/repositories/host_repository.dart';
 import 'package:upgrade/platform/devices/device_link.dart';
 import 'package:upgrade/platform/herdr/herdr_client.dart';
+import 'package:upgrade/platform/shell/daemon_link.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
 import 'package:upgrade/platform/ssh/host_links.dart';
 import 'package:upgrade/platform/ssh/keys.dart';
@@ -65,6 +66,26 @@ void _ended(FakeLinkClient client) {
     expect(session.destroyed, greaterThan(0));
     expect(session.signals, contains(SSHSignal.TERM));
   }
+}
+
+class _LostAnswers implements DaemonLink {
+  @override
+  Future<int> attach({
+    required String host,
+    required int port,
+    required String cert,
+    required String token,
+    required String tab,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<String> call({
+    required String host,
+    required int port,
+    required String cert,
+    required String token,
+    required String body,
+  }) async => throw const DaemonFailed('lost', sent: true);
 }
 
 Future<ProviderContainer> _scheduler(HostLinks links) async {
@@ -183,6 +204,32 @@ void main() {
         links.close();
       });
     }
+  });
+
+  group('engine', () {
+    test('a daemon answer lost on the way is an unreachable host', () async {
+      final links = HostLinks(
+        dial:
+            (FakeDial()
+                  ..prepare = (client) => client.reply = (_) => (
+                    exitCode: 0,
+                    stdout: '{"ok":true,"result":{"port":7,"cert":"c","token":"t"}}',
+                    stderr: '',
+                  ))
+                .call,
+      );
+      final session = HerdrSession.borrowed(
+        await _lease(links),
+        daemons: EngineDaemons(_LostAnswers()),
+      );
+
+      await expectLater(
+        session.engine({}),
+        throwsA(isFailureOf(HostFailureKind.unreachable)),
+      );
+      session.close();
+      links.close();
+    });
   });
 
   group('workspace', () {
