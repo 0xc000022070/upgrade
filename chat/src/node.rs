@@ -68,6 +68,21 @@ pub struct Node {
     resting: watch::Sender<bool>,
 }
 
+fn config(dir: &str) -> VeilidConfig {
+    let mut config = VeilidConfig::new("upgrade-chat", "", "", Some(dir), Some(dir));
+    config.protected_store.always_use_insecure_storage = !cfg!(target_os = "android");
+    config.capabilities.disable = vec![
+        VEILID_CAPABILITY_ROUTE,
+        VEILID_CAPABILITY_SIGNAL,
+        VEILID_CAPABILITY_RELAY,
+        VEILID_CAPABILITY_VALIDATE_DIAL_INFO,
+        VEILID_CAPABILITY_DHT,
+        VEILID_CAPABILITY_APPMESSAGE,
+    ];
+    config.network.upnp = false;
+    config
+}
+
 impl Node {
     pub async fn start(dir: &str, notify: Notify) -> Result<Arc<Node>, StartError> {
         let (tx, mut rx) = mpsc::unbounded_channel();
@@ -86,18 +101,7 @@ impl Node {
                 _ => {}
             })
         };
-        let mut config = VeilidConfig::new("upgrade-chat", "", "", Some(dir), Some(dir));
-        config.protected_store.always_use_insecure_storage = !cfg!(target_os = "android");
-        config.capabilities.disable = vec![
-            VEILID_CAPABILITY_ROUTE,
-            VEILID_CAPABILITY_SIGNAL,
-            VEILID_CAPABILITY_RELAY,
-            VEILID_CAPABILITY_VALIDATE_DIAL_INFO,
-            VEILID_CAPABILITY_DHT,
-            VEILID_CAPABILITY_APPMESSAGE,
-        ];
-        config.network.upnp = false;
-        let api = api_startup(callback, config).await.map_err(at(KEYS))?;
+        let api = api_startup(callback, config(dir)).await.map_err(at(KEYS))?;
         let rc = api.routing_context().map_err(at(NETWORK))?;
         let db = api.open_table_db("chat", 1).await.map_err(at(STORAGE))?;
         let book = match db
@@ -830,4 +834,19 @@ fn public(message: &Message) -> Result<Value, Error> {
 
 fn message_key(record: &str, index: u64) -> Vec<u8> {
     format!("m/{record}/{index}").into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn veilid_accepts_the_config() {
+        let dir = std::env::temp_dir().join(format!("upgrade-chat-config-{}", std::process::id()));
+        let api = api_startup(Arc::new(|_| {}), config(dir.to_str().unwrap()))
+            .await
+            .unwrap();
+        api.shutdown().await;
+        let _ = fs::remove_dir_all(dir);
+    }
 }

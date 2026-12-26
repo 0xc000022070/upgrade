@@ -452,6 +452,8 @@ fn resuming_rekeys_the_running_session_and_keeps_its_shell() {
     assert_eq!(second["epoch"], first["epoch"]);
     assert_ne!(second["key"], first["key"]);
 
+    // Packets sealed before the rekey may still be queued on the socket.
+    client.receive();
     for _ in 0..10 {
         client.send();
         std::thread::sleep(Duration::from_millis(20));
@@ -559,8 +561,8 @@ fn an_image_on_screen_is_redrawn_after_a_keyframe() {
     let sandbox = Sandbox::new("image");
     let started = sandbox.start("img", json!({}));
     let mut client = Client::connect(&started);
-    client.type_in("printf '\\033_Ga=T,f=24,s=1,v=1,i=7;AAAA\\033\\\\'; echo drawn\n");
-    client.until("the draw", |c| c.output().contains("drawn\r\n"));
+    client.type_in("printf '\\033_Ga=T,f=24,s=1,v=1,i=7;AAAA\\033\\\\'; echo drawn-$((1+1))\n");
+    client.until("the draw", |c| c.output().contains("drawn-2"));
 
     client.records.clear();
     client.keyframe = 1;
@@ -583,8 +585,10 @@ fn a_virtual_placement_is_redrawn_after_a_keyframe() {
     let sandbox = Sandbox::new("virtual");
     let started = sandbox.start("virt", json!({}));
     let mut client = Client::connect(&started);
-    client.type_in("printf '\\033_Ga=T,f=24,s=1,v=1,i=9,U=1,c=1,r=1;AAAA\\033\\\\'; echo placed\n");
-    client.until("the placement", |c| c.output().contains("placed\r\n"));
+    client.type_in(
+        "printf '\\033_Ga=T,f=24,s=1,v=1,i=9,U=1,c=1,r=1;AAAA\\033\\\\'; echo placed-$((1+1))\n",
+    );
+    client.until("the placement", |c| c.output().contains("placed-2"));
 
     client.records.clear();
     client.keyframe = 1;
