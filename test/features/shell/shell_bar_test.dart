@@ -192,6 +192,23 @@ void main() {
     });
   });
 
+  testWidgets('keys narrower than their half share out what is left', (
+    tester,
+  ) async {
+    final record = await pumpBar(tester);
+    Rect box(String label) =>
+        tester.getRect(find.byKey(ValueKey('bar-$label')));
+
+    expect(box('find').left, 0);
+    expect(box('CTRL').left, box('find').right);
+    expect(box('END').right, closeTo(box('ARROWS').left - 1, 0.01));
+
+    await tester.tapAt(box('ESC').centerLeft + const Offset(1, 0));
+    expect(record.sent, [
+      [0x1b],
+    ]);
+  });
+
   group('the sticky modifiers', () {
     testWidgets('CTRL reads accent while armed and grey while not', (
       tester,

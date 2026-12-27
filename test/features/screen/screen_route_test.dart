@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:upgrade/design/components/key_cell.dart';
 import 'package:upgrade/platform/ssh/host_failure.dart';
 import 'package:upgrade/application/agents/agents.dart';
 import 'package:upgrade/application/hosts/host_providers.dart';
@@ -12,8 +14,6 @@ import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/features/screen/framebuffer_view.dart';
 import 'package:upgrade/features/screen/host_screen.dart';
 import 'package:upgrade/features/screen/screen_controller.dart';
-import 'package:upgrade/features/screen/screen_rail.dart';
-import 'package:upgrade/platform/channels.dart';
 import 'package:upgrade/platform/ssh/keys.dart';
 import 'package:upgrade/platform/vnc/keysyms.dart';
 import 'package:upgrade/platform/vnc/rfb_messages.dart';
@@ -89,7 +89,7 @@ void main() {
     expect(find.text('/ OAK SCREEN'), findsOneWidget);
     expect(find.text('CONNECTING'), findsWidgets);
     expect(
-      find.byType(ScreenRail),
+      find.byKey(const ValueKey('key-KEYBOARD')),
       findsNothing,
       reason: 'nothing to type at yet',
     );
@@ -100,7 +100,7 @@ void main() {
     expect(find.text('LIVE'), findsNothing);
     expect(find.text('KEYS'), findsNothing);
     expect(find.text('/ OAK SCREEN'), findsOneWidget);
-    expect(find.byType(ScreenRail), findsOneWidget);
+    expect(find.byKey(const ValueKey('key-KEYBOARD')), findsOneWidget);
 
     connection.feedFrame();
     await settleAsync(tester);
@@ -175,37 +175,59 @@ void main() {
     expect(find.text('RETRY'), findsOneWidget);
   });
 
-  testWidgets('the rail toggles the strip and the keyboard apart', (
-    tester,
-  ) async {
-    await pumpRoute(tester, open: _liveOpen());
-    await tester.pumpAndSettle();
+  testWidgets(
+    'the bar comes with the picture and its last cell is the keyboard',
+    (tester) async {
+      await pumpRoute(tester, open: _liveOpen());
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('key-CTRL')), findsOneWidget);
+      expect(keyboardUp(tester), isFalse);
 
-    expect(find.byKey(const ValueKey('key-CTRL')), findsNothing);
+      final keyboard = find.byKey(const ValueKey('key-KEYBOARD'));
+      expect(tester.getRect(keyboard).right, 800);
+      await tester.tap(keyboard);
+      await tester.pumpAndSettle();
+      expect(keyboardUp(tester), isTrue);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+
+      await tester.tap(keyboard);
+      await tester.pumpAndSettle();
+      expect(keyboardUp(tester), isFalse);
+      expect(find.byKey(const ValueKey('key-CTRL')), findsOneWidget);
+    },
+  );
+
+  testWidgets('with crop armed only the crop cell answers', (tester) async {
+    late FakeVncConnection connection;
+    await pumpRoute(tester, open: _liveOpen((c) => connection = c));
+    await tester.pumpAndSettle();
+    connection.feedFrame();
+    await settleAsync(tester);
+
+    FramebufferView view() =>
+        tester.widget<FramebufferView>(find.byType(FramebufferView));
+    Future<void> tap(String label) async {
+      await tester.tap(find.byKey(ValueKey('key-$label')), warnIfMissed: false);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('CROP');
+    expect(view().cropping, isTrue);
+
+    final before = connection.channel.sent.length;
+    await tap('ESC');
+    await tap('KEYBOARD');
+    await tap('SCROLL');
+    expect(keyEvents(connection.channel.sent.sublist(before)), isEmpty);
     expect(keyboardUp(tester), isFalse);
+    expect(view().scrolling, isFalse);
 
-    final rail = tester.getRect(find.byKey(const ValueKey('rail-keyboard')));
-    expect(rail.left, lessThan(Spacing.lg));
-    expect(rail.width, lessThan(TapTargets.minHeight + 1));
-
-    await tester.tap(find.byKey(const ValueKey('rail-keys')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('key-CTRL')), findsOneWidget);
-    expect(keyboardUp(tester), isFalse);
-
-    await tester.tap(find.byKey(const ValueKey('rail-keyboard')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('key-CTRL')), findsOneWidget);
-    expect(keyboardUp(tester), isTrue);
-
-    await tester.tap(find.byKey(const ValueKey('rail-keys')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('key-CTRL')), findsNothing);
-    expect(keyboardUp(tester), isTrue);
-
-    await tester.tap(find.byKey(const ValueKey('rail-keyboard')));
-    await tester.pumpAndSettle();
-    expect(keyboardUp(tester), isFalse);
+    await tap('CROP');
+    expect(view().cropping, isFalse);
+    await tap('SCROLL');
+    expect(view().scrolling, isTrue);
   });
 
   testWidgets('a hidden app asks for no update until it is shown again', (
@@ -263,236 +285,15 @@ void main() {
     expect(after.first, Rfb.messageFramebufferUpdateRequest);
   });
 
-  testWidgets(
-    'the rail takes its own patch of the edge from the back gesture',
-    (tester) async {
-      final excluded = <List<int>>[];
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(const MethodChannel(Channels.device), (
-            call,
-          ) async {
-            if (call.method == 'gestureExclusion') {
-              excluded.add((call.arguments as List).cast<int>());
-            }
-            return null;
-          });
-      addTearDown(
-        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(
-              const MethodChannel(Channels.device),
-              null,
-            ),
-      );
-      final ratio = tester.view.devicePixelRatio;
-      List<int> physical(Rect rect) => [
-        (rect.left * ratio).floor(),
-        (rect.top * ratio).floor(),
-        (rect.right * ratio).ceil(),
-        (rect.bottom * ratio).ceil(),
-      ];
-
-      await pumpRoute(tester, open: _liveOpen((_) {}));
-      await tester.pumpAndSettle();
-      final panel = find.byKey(const ValueKey('rail-panel'));
-      expect(excluded.last, physical(tester.getRect(panel)));
-
-      await tester.drag(panel, const Offset(-26, 0));
-      await tester.pumpAndSettle();
-      final handle = tester.getRect(find.byKey(const ValueKey('rail-handle')));
-      expect(excluded.last, physical(handle));
-
-      await tester.pumpWidget(const SizedBox());
-      expect(excluded.last, isEmpty);
-    },
-  );
-
-  testWidgets('a left drag hides the rail and the handle brings it back', (
-    tester,
-  ) async {
-    late FakeVncConnection connection;
-    await pumpRoute(tester, open: _liveOpen((c) => connection = c));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const ValueKey('rail-keys')));
-    await tester.tap(find.byKey(const ValueKey('rail-keyboard')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('key-CTRL')), findsOneWidget);
-    expect(keyboardUp(tester), isTrue);
-
-    final before = connection.channel.sent.length;
-
-    // Barely past the touch slop, which is all the room a real drag towards the left edge
-    // has: the rail starts about twenty-five logical pixels from it.
-    await tester.drag(
-      find.byKey(const ValueKey('rail-panel')),
-      const Offset(-26, 0),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('rail-panel')), findsNothing);
-    expect(find.byKey(const ValueKey('rail-handle')), findsOneWidget);
-    expect(find.byKey(const ValueKey('key-CTRL')), findsOneWidget);
-    expect(keyboardUp(tester), isTrue);
-
-    await tester.drag(
-      find.byKey(const ValueKey('rail-handle')),
-      const Offset(60, 0),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('rail-panel')), findsOneWidget);
-    expect(find.byKey(const ValueKey('rail-handle')), findsNothing);
-
-    await tester.drag(
-      find.byKey(const ValueKey('rail-panel')),
-      const Offset(-26, 0),
-    );
-    await tester.pumpAndSettle();
-    final centred = tester.getRect(find.byKey(const ValueKey('rail-handle')));
-    await tester.drag(
-      find.byKey(const ValueKey('rail-handle')),
-      const Offset(0, -120),
-    );
-    await tester.pumpAndSettle();
-    final moved = tester.getRect(find.byKey(const ValueKey('rail-handle')));
-    expect(moved.top, lessThan(centred.top - 80));
-    expect(moved.left, centred.left);
-    expect(find.byKey(const ValueKey('rail-panel')), findsNothing);
-
-    await tester.drag(
-      find.byKey(const ValueKey('rail-handle')),
-      const Offset(60, 0),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      tester.getRect(find.byKey(const ValueKey('rail-keyboard'))).top,
-      lessThan(centred.top),
-      reason: 'the rail opens where its handle was moved to',
-    );
-
-    expect(find.byKey(const ValueKey('key-CTRL')), findsOneWidget);
-    expect(keyboardUp(tester), isTrue);
-    expect(
-      connection.channel.sent.length,
-      before,
-      reason:
-          'the recogniser is on the rail, never on the picture, so a drag '
-          'over it is not a pointer drag at the host',
-    );
-  });
-
-  testWidgets('the hidden rail answers past the edge the back gesture takes', (
-    tester,
-  ) async {
-    late FakeVncConnection connection;
-    await pumpRoute(
-      tester,
-      open: _liveOpen((c) => connection = c),
-      edgeGesture: true,
-    );
-    await tester.pumpAndSettle();
-
-    await tester.drag(
-      find.byKey(const ValueKey('rail-panel')),
-      const Offset(-26, 0),
-    );
-    await tester.pumpAndSettle();
-
-    final footprint = tester.getRect(find.byKey(const ValueKey('rail-handle')));
-    expect(footprint.left, 0);
-    expect(footprint.right, greaterThan(gestureInset * 2));
-    expect(footprint.height, TapTargets.minHeight);
-
-    final before = connection.channel.sent.length;
-    final inside = Offset(footprint.right - 4, footprint.center.dy);
-    expect(inside.dx, greaterThan(gestureInset));
-
-    await tester.dragFrom(inside, const Offset(60, 0));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('rail-panel')), findsOneWidget);
-    expect(find.byKey(const ValueKey('rail-handle')), findsNothing);
-    expect(
-      connection.channel.sent.length,
-      before,
-      reason: 'a drag that starts in the patch belongs to the rail',
-    );
-  });
-
-  testWidgets('a drag just outside the footprint is still the host\'s', (
-    tester,
-  ) async {
-    late FakeVncConnection connection;
-    await pumpRoute(
-      tester,
-      open: _liveOpen((c) => connection = c),
-      edgeGesture: true,
-    );
-    await tester.pumpAndSettle();
-    connection.feedFrame();
-    await settleAsync(tester);
-    expect(find.byType(FramebufferView), findsOneWidget);
-
-    await tester.drag(
-      find.byKey(const ValueKey('rail-panel')),
-      const Offset(-26, 0),
-    );
-    await tester.pumpAndSettle();
-    final footprint = tester.getRect(find.byKey(const ValueKey('rail-handle')));
-
-    Future<void> pointerDrag(double x) async {
-      final gesture = await tester.startGesture(Offset(x, footprint.center.dy));
-      await tester.pump(const Duration(milliseconds: 600));
-      await gesture.moveBy(const Offset(60, 0));
-      await tester.pump();
-      await gesture.up();
-      await tester.pumpAndSettle();
-    }
-
-    final before = connection.channel.sent.length;
-    await tester.tapAt(Offset(footprint.right - 4, footprint.center.dy));
-    await settleAsync(tester);
-    expect(find.byKey(const ValueKey('rail-handle')), findsOneWidget);
-    expect(
-      connection.channel.sent.length,
-      greaterThan(before),
-      reason: 'a tap in the patch is a click at the host, not a pull',
-    );
-
-    final afterTap = connection.channel.sent.length;
-    await pointerDrag(footprint.right + 8);
-    await settleAsync(tester);
-    expect(
-      find.byKey(const ValueKey('rail-handle')),
-      findsOneWidget,
-      reason: 'the rail claims nothing outside its own patch',
-    );
-    expect(
-      connection.channel.sent.length,
-      greaterThan(afterTap),
-      reason: 'a pixel to the right of it, the drag is a pointer at the host',
-    );
-  });
-
-  testWidgets('the strip is one row of 36, modifiers first', (tester) async {
+  testWidgets('the bar is one row of 36, modifiers first', (tester) async {
     await pumpRoute(tester, open: _liveOpen());
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('rail-keys')));
     await tester.pumpAndSettle();
 
     Rect box(String label) =>
         tester.getRect(find.byKey(ValueKey('key-$label')));
 
-    const order = [
-      'SUPER',
-      'CTRL',
-      'ALT',
-      'SHIFT',
-      'ESC',
-      'TAB',
-      'LEFT',
-      'UP',
-      'DOWN',
-      'RIGHT',
-      'END',
-    ];
+    const order = ['SUPER', 'CTRL', 'ALT', 'SHIFT', 'ESC', 'TAB', 'END'];
+    const pinned = ['ARROWS', 'SCROLL', 'CROP', 'KEYBOARD'];
     for (final label in order) {
       expect(box(label).top, box('SUPER').top, reason: '$label is on the row');
       expect(box(label).width, greaterThanOrEqualTo(RowMetrics.minHeight));
@@ -505,13 +306,19 @@ void main() {
       );
     }
     expect(box('SUPER').height, lessThanOrEqualTo(RowMetrics.minHeight));
+
+    expect(
+      box('ARROWS').left,
+      closeTo(box('END').right + Borders.hairline, 0.01),
+    );
+    for (var i = 1; i < pinned.length; i++) {
+      expect(box(pinned[i]).left, box(pinned[i - 1]).right);
+    }
   });
 
   testWidgets('a drag down on a modifier arms it for two keys', (tester) async {
     late FakeVncConnection connection;
     await pumpRoute(tester, open: _liveOpen((c) => connection = c));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('rail-keys')));
     await tester.pumpAndSettle();
 
     final before = connection.channel.sent.length;
@@ -548,8 +355,6 @@ void main() {
     late FakeVncConnection connection;
     await pumpRoute(tester, open: _liveOpen((c) => connection = c));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('rail-keys')));
-    await tester.pumpAndSettle();
 
     final before = connection.channel.sent.length;
     await tester.longPress(find.byKey(const ValueKey('key-SHIFT')));
@@ -581,12 +386,11 @@ void main() {
     ]);
   });
 
-  testWidgets('the strip survives the keyboard closing itself', (tester) async {
+  testWidgets('the bar survives the keyboard closing itself', (tester) async {
     await pumpRoute(tester, open: _liveOpen());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('rail-keys')));
-    await tester.tap(find.byKey(const ValueKey('rail-keyboard')));
+    await tester.tap(find.byKey(const ValueKey('key-KEYBOARD')));
     await tester.pumpAndSettle();
     expect(keyboardUp(tester), isTrue);
 
@@ -599,19 +403,54 @@ void main() {
     expect(
       find.byKey(const ValueKey('key-CTRL')),
       findsOneWidget,
-      reason: 'the strip is not the keyboard and does not leave with it',
+      reason: 'the bar is not the keyboard and does not leave with it',
     );
   });
 
-  testWidgets('the strip sends a letter, ESC, END and an arrow', (
+  testWidgets('a mouse on a key leaves the keyboard up', (tester) async {
+    await pumpRoute(tester, open: _liveOpen());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('key-KEYBOARD')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('key-ESC')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(keyboardUp(tester), isTrue);
+  });
+
+  testWidgets('a keyboard the system took away comes back on the next tap', (
     tester,
   ) async {
+    await pumpRoute(tester, open: _liveOpen());
+    await tester.pumpAndSettle();
+    final keyboard = find.byKey(const ValueKey('key-KEYBOARD'));
+    bool lit() => tester.widget<KeyCell>(keyboard).armed;
+
+    await tester.tap(keyboard);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(lit(), isTrue);
+
+    tester.testTextInput.hide();
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pumpAndSettle();
+    expect(keyboardUp(tester), isTrue, reason: 'the field keeps its focus');
+    expect(lit(), isFalse);
+
+    await tester.tap(keyboard);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+  });
+
+  testWidgets('the bar sends a letter, ESC, END and an arrow', (tester) async {
     late FakeVncConnection connection;
     await pumpRoute(tester, open: _liveOpen((c) => connection = c));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('rail-keys')));
-    await tester.pumpAndSettle();
     expect(find.text('ENTER'), findsNothing);
     expect(find.text('DONE'), findsNothing);
 
@@ -622,7 +461,10 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('key-ESC')));
     await tester.tap(find.byKey(const ValueKey('key-END')));
-    await tester.tap(find.byKey(const ValueKey('key-LEFT')));
+    await tester.drag(
+      find.byKey(const ValueKey('key-ARROWS')),
+      const Offset(-16, 0),
+    );
     await tester.pumpAndSettle();
 
     expect(keyEvents(connection.channel.sent.sublist(before)), [
@@ -640,9 +482,6 @@ void main() {
   testWidgets('SHIFT is sticky and arms exactly one key', (tester) async {
     late FakeVncConnection connection;
     await pumpRoute(tester, open: _liveOpen((c) => connection = c));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const ValueKey('rail-keys')));
     await tester.pumpAndSettle();
 
     final before = connection.channel.sent.length;
@@ -671,7 +510,7 @@ void main() {
     await pumpRoute(tester, open: _liveOpen((c) => connection = c));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('rail-keyboard')));
+    await tester.tap(find.byKey(const ValueKey('key-KEYBOARD')));
     await tester.pumpAndSettle();
 
     // Gboard draws ↵ rather than a checkmark because the field asks for a multiline input
@@ -679,6 +518,7 @@ void main() {
     final field = tester.widget<EditableText>(find.byType(EditableText));
     expect(field.keyboardType, TextInputType.multiline);
     expect(field.textInputAction, TextInputAction.newline);
+    expect(field.enableIMEPersonalizedLearning, isFalse);
 
     final before = connection.channel.sent.length;
     await tester.enterText(find.byType(EditableText), '$_sentinel\n');
@@ -729,7 +569,7 @@ void main() {
 
     await tester.tap(find.text('GO'));
     await tester.pumpAndSettle();
-    expect(find.byType(ScreenRail), findsOneWidget);
+    expect(find.byKey(const ValueKey('key-KEYBOARD')), findsOneWidget);
     expect(connection.closed, isFalse);
 
     await tester.tap(find.text('/ OAK SCREEN'));

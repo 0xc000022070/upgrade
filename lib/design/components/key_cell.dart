@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:upgrade/design/tokens.dart';
@@ -64,6 +65,11 @@ class _KeyCellState extends State<KeyCell> {
     super.dispose();
   }
 
+  void _tap() {
+    HapticFeedback.selectionClick();
+    widget.onTap();
+  }
+
   /// Reads [KeyCell.onTap] on every beat rather than once, so a rebuild that spent the
   /// arming reaches the keys that follow.
   void _press() {
@@ -72,7 +78,7 @@ class _KeyCellState extends State<KeyCell> {
     _repeated = false;
     _repeat.start(() {
       _repeated = true;
-      widget.onTap();
+      _tap();
     });
   }
 
@@ -83,9 +89,10 @@ class _KeyCellState extends State<KeyCell> {
 
   @override
   Widget build(BuildContext context) {
+    final lit = !widget.inert && (_down || widget.armed);
     final tint = widget.inert
         ? context.tokens.textMuted
-        : _down || widget.armed
+        : lit
         ? context.tokens.accent
         : context.tokens.textSecondary;
     final icon = widget.icon;
@@ -104,9 +111,14 @@ class _KeyCellState extends State<KeyCell> {
       onTap: widget.inert
           ? null
           : () {
-              if (!_repeated) widget.onTap();
+              if (!_repeated) _tap();
             },
-      onLongPress: hold,
+      onLongPress: hold == null
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              hold();
+            },
       // The drag and the hold share the tap's detector so the three share one arena entry: a
       // finger that moves or stays takes it and the tap under it is cancelled, rather than
       // both firing. Travel counts from the first pixel, slop included.
@@ -128,10 +140,12 @@ class _KeyCellState extends State<KeyCell> {
           : (_) {
               setState(() => _down = false);
               if (_travel.abs() < Gestures.flick) return;
+              HapticFeedback.selectionClick();
               flick(_travel > 0 ? 1 : -1);
             },
       child: Container(
         height: widget.height,
+        color: lit ? context.tokens.borderSubtle : null,
         constraints: widget.minWidth == null
             ? null
             : BoxConstraints(minWidth: widget.minWidth!),

@@ -113,6 +113,25 @@ class ScreenTransform {
     pan: origin + delta,
   );
 
+  bool shows(Offset at) =>
+      (Offset.zero & viewport).contains(origin + at * scale);
+
+  ScreenTransform showing(Offset at, {required double margin}) {
+    final local = origin + at * scale;
+    double inside(double value, double extent) {
+      final edge = math.min(margin, extent / 2);
+      return value.clamp(edge, extent - edge);
+    }
+
+    return pannedBy(
+      Offset(
+            inside(local.dx, viewport.width),
+            inside(local.dy, viewport.height),
+          ) -
+          local,
+    );
+  }
+
   ScreenTransform withViewport(Size next) => ScreenTransform(
     framebuffer: framebuffer,
     viewport: next,

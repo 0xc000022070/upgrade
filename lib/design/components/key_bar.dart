@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:upgrade/design/tokens.dart';
@@ -79,12 +82,14 @@ class _KeysState extends State<_Keys> {
         child: Stack(
           fit: StackFit.passthrough,
           children: [
-            SingleChildScrollView(
-              controller: widget.controller,
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: widget.children,
+            LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                controller: widget.controller,
+                scrollDirection: Axis.horizontal,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                  child: KeyRow(children: widget.children),
+                ),
               ),
             ),
             if (_before > 0) const _Fade(key: ValueKey('bar-fade-start')),
@@ -95,6 +100,62 @@ class _KeysState extends State<_Keys> {
       ),
     );
   }
+}
+
+class KeyRow extends MultiChildRenderObjectWidget {
+  const KeyRow({super.key, super.children});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderKeyRow();
+}
+
+class _KeyRowData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderKeyRow extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _KeyRowData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _KeyRowData> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _KeyRowData) child.parentData = _KeyRowData();
+  }
+
+  @override
+  void performLayout() {
+    final height = constraints.maxHeight;
+    final natural = BoxConstraints.tightFor(height: height);
+    var used = 0.0;
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      child.layout(natural, parentUsesSize: true);
+      used += child.size.width;
+    }
+    final share = childCount == 0
+        ? 0.0
+        : math.max(0.0, constraints.minWidth - used) / childCount;
+    var x = 0.0;
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (share > 0) {
+        child.layout(
+          BoxConstraints.tightFor(
+            width: child.size.width + share,
+            height: height,
+          ),
+          parentUsesSize: true,
+        );
+      }
+      (child.parentData! as _KeyRowData).offset = Offset(x, 0);
+      x += child.size.width;
+    }
+    size = constraints.constrain(Size(x, height));
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
 }
 
 class _Fade extends StatelessWidget {

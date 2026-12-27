@@ -14,7 +14,12 @@ import 'package:upgrade/features/shell/input/shell_selection.dart';
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:upgrade/features/shell/session/shell_tail.dart';
 
-const shellTerminalPadding = EdgeInsets.all(Spacing.md);
+const shellTerminalPadding = EdgeInsets.fromLTRB(
+  Spacing.md,
+  Spacing.md,
+  Spacing.md,
+  Spacing.xs,
+);
 
 const shellGestures = TerminalGestureSettings(
   wordBoundaries: ' \t"\'`<>()[]{}│',
@@ -43,7 +48,10 @@ TerminalTheme shellTheme(UpgradeTokens tokens, double fontSize) {
       cursor: CursorTheme(color: DynamicColor.fixed(palette.cursor)),
       fontSize: fontSize,
       fontFamily: FontFamilies.mono,
-      fontFamilyFallback: const [FontFamilies.monoSymbols],
+      fontFamilyFallback: const [
+        FontFamilies.monoSymbols,
+        FontFamilies.monoTechnical,
+      ],
       selection: SelectionTheme(
         background: DynamicColor.fixed(tokens.terminalSelectionWash),
       ),

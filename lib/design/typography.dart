@@ -10,6 +10,8 @@ abstract final class FontFamilies {
   static const mono = 'IBM Plex Mono';
 
   static const monoSymbols = 'Symbols Nerd Font Mono';
+
+  static const monoTechnical = 'Noto Sans Symbols 2';
 }
 
 abstract final class UpgradeText {

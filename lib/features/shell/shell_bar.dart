@@ -15,13 +15,6 @@ import 'package:upgrade/features/screen/modifier_cell.dart';
 import 'package:upgrade/features/shell/input/dictation.dart';
 import 'package:upgrade/features/shell/input/shell_voice.dart';
 
-const _stickKeysyms = {
-  AxisDirection.up: Keysyms.up,
-  AxisDirection.down: Keysyms.down,
-  AxisDirection.left: Keysyms.left,
-  AxisDirection.right: Keysyms.right,
-};
-
 const _arrowCells = <(String, int, UpgradeIcons)>[
   ('LEFT', Keysyms.left, UpgradeIcons.arrowLeft),
   ('UP', Keysyms.up, UpgradeIcons.arrowUp),
@@ -121,13 +114,7 @@ class ShellBar extends StatelessWidget {
         else
           arranger.item(
             item,
-            IgnorePointer(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: cellsFor(item),
-              ),
-            ),
+            IgnorePointer(child: KeyRow(children: cellsFor(item))),
           ),
       if (arranger != null) arranger.zoneEnd(pinned: pinned),
     ];
@@ -176,7 +163,7 @@ class ShellBar extends StatelessWidget {
       ArrowStick(
         key: const ValueKey('bar-ARROWS'),
         height: KeyBar.height,
-        onArrow: (direction) => _send(_stickKeysyms[direction]!),
+        onArrow: (direction) => _send(stickKeysyms[direction]!),
       ),
     ],
     BarItem.arrows => [

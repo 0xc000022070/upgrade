@@ -337,6 +337,7 @@ class _ArrangedCellState extends State<_ArrangedCell> {
           widget.onDrop((item: details.data, before: side));
         },
         builder: (context, _, _) => Stack(
+          fit: StackFit.passthrough,
           children: [
             widget.cells,
             if (before != null)

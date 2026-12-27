@@ -28,7 +28,6 @@ enum UpgradeIcons {
   hosts('hosts'),
   image('image'),
   keyboard('keyboard'),
-  keys('keys'),
   log('log'),
   mark('mark'),
   minimize('minimize'),

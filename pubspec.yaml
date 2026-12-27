@@ -155,6 +155,9 @@ flutter:
     - family: Symbols Nerd Font Mono
       fonts:
         - asset: assets/fonts/nerd_font_symbols/SymbolsNerdFontMono-Regular.ttf
+    - family: Noto Sans Symbols 2
+      fonts:
+        - asset: assets/fonts/noto_sans_symbols_2/NotoSansSymbols2-Technical.otf
 
 hooks:
   user_defines:

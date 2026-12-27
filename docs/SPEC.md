@@ -1411,13 +1411,17 @@ Every sentence a failure is worded with is written once — the ssh lines, the t
 
 ### The key bar is one row of 36, and it keeps its last cell
 
-A bar at the bottom of the route, always drawn, above the IME when it is open, landscape included. Cells sized to their label plus 10 px each side, never narrower than 36, the hit area the full row height. `FIND` is at the head, then `CTRL`, `ALT`, `SHIFT`, `ESC`, `TAB`, the four arrows and `END` in the strip's marks and the strip's mono. That is the default layout, and `[ KEY BAR ]` on SYS rearranges it. The bar's keys go through the byte table — `ESC` `1b`, `TAB` `09`, arrows `1b 5b 41..44`, `END` `1b 5b 46`, Return `0d`, backspace `7f` — and `CTRL` turns the next letter into its control byte while `ALT` prefixes it with `1b`.
+A bar at the bottom of the route, always drawn, above the IME when it is open, landscape included. Cells sized to their label plus 10 px each side, never narrower than 36, the hit area the full row height. `FIND` is at the head, then `CTRL`, `ALT`, `SHIFT`, `ESC`, `TAB` and `END` in the strip's marks and the strip's mono. That is the default layout, and `[ KEY BAR ]` on SYS rearranges it. The bar's keys go through the byte table — `ESC` `1b`, `TAB` `09`, arrows `1b 5b 41..44`, `END` `1b 5b 46`, Return `0d`, backspace `7f` — and `CTRL` turns the next letter into its control byte while `ALT` prefixes it with `1b`.
 
 **`SHIFT` is for the keys the IME has no shifted form of.** A shifted arrow goes as `1b 5b 31 3b 32 41..44` and `SHIFT TAB` as `1b 5b 5a`, which is what an agent's TUI reads as a mode switch or a history walk. On a typed character it does nothing: the soft keyboard has already chosen the capital.
 
 **The IME belongs to the terminal.** The view takes text input itself through a focus node the route owns, and the keyboard toggle focuses and unfocuses it. Because a modifier has to reach characters the IME types straight into the terminal, the armed set lives on the session and is applied where the terminal's output becomes bytes.
 
 **`ATTACH` is pinned, not scrolled.** On the phone the cells are wider than the row, and the cell that puts a picture in the hands of what is running sat past the right edge of a row that looks like a whole row: the only way in for a picture was a horizontal drag nothing asked for. It sits on the other side of the rule beside the keyboard toggle, where it is always under the thumb.
+
+**A row with room to spare uses it.** When the keys are narrower than their side of the rule, what is left over is shared out equally between them, so on an open foldable every key is a wider target and no part of the bar is dead. The pinned side keeps its size, and a row wider than its side scrolls at its natural widths.
+
+**A key answers the finger.** A tap, a flick, a latch and every repeat of a held arrow tick the haptics, and a cell that is down or lit fills one step lighter than the bar with its mark in the accent.
 
 **A row that goes on says so.** Whichever end of the scrolling half still has cells behind it is drawn over with a short fade into the bar's own surface, so a cell is cut by a gradient rather than by an edge that looks like the end of the row. A bar whose keys all fit fades at neither end, and the fades take no taps: the cell under one is pressed through it.
 
@@ -1437,7 +1441,7 @@ The four arrows are not cells on the row. One cell takes their place on the pinn
 
 **The stick takes the pointer the moment it lands.** Neither the route nor the bar gets a drag that starts on it. Each arrow it sends spends the arming like any other key.
 
-The screen's key strip keeps its four arrow cells: nothing is pinned there.
+The screen's bar carries the same stick, before its own toggles.
 
 ### A modifier is armed for one key, for a count, or until it is let go
 
@@ -1462,6 +1466,10 @@ One size for every shell on every host, kept in the settings table and read on t
 ### The keyboard moves the terminal, and the grid is resized once
 
 A keyboard coming up or going down tells the host one new size, not one for every row it crosses. While the keyboard is moving the terminal keeps the height it has with no keyboard. A terminal whose screen is full, one on the alternate screen or with scrollback above it, is pinned to the bottom of its room and cut at the top, so the prompt rides the keyboard's edge and the rows above it leave past the header. One that has not filled its screen stays where it is and the keyboard covers its foot. Which of the two is read when the keyboard starts to move and kept until it rests. On the way up the grid shrinks once the keyboard has rested for 120ms; on the way down it grows on the first frame, so the rows the keyboard uncovers are already drawn when it uncovers them. A keyboard that only changes height does the same: full height while it moves, the new size when it rests.
+
+The terminal's last row sits on the bar: 2 px of foot and the part of a row that does not fit, where the other three sides keep 8.
+
+**The marks a program draws come with the app.** Behind Plex the terminal falls back to the Nerd Font symbols and then to Noto Sans Symbols 2 for the media-control marks, `⏵`, `⏸` and `⏺` among them, and for the asterisks an agent spins, `✳` among them, before it asks the phone's own fonts, which lack the first and draw the second as an emoji. A private-use mark from a font someone patched for one machine has no drawing here and shows as a box.
 
 Every other change of room, a rotation, a fold, the search line, a pinch, still resizes on the frame it happens.
 
@@ -1731,39 +1739,35 @@ The frame is written when the screen route leaves and every thirty seconds while
 
 The tile and the host's `DESKTOP` row in the screens list are the two ways to a host's screen. The agents panel and the agents route are about agents and nothing else.
 
-### The screen route is the picture and a rail
+### The screen route is the picture and a bar
 
 Breadcrumb `/ <HOST> SCREEN`, alone while the session is live: there is no `LIVE` word, because a live picture says so. `CONNECTING` and the reason lines stand on its right when they have something to say, each with a `RETRY` text action; there is no reconnect loop here. Below it, black ground and the framebuffer scaled to fit the width. No nav bar and no capture bar, and it is the only route that allows landscape.
 
 The reason lines are the dial's — `unreachable`, `unresolved`, `phone offline`, `no route`, `timed out`, `refused` and `handshake failed` — `key rejected`, `tunnel refused` when the channel open was denied, `auth unsupported` when the server offers nothing the client can do, and `stream closed`.
 
-**Gestures.** A tap moves the pointer there and left-clicks. A long press right-clicks; a long press then a drag holds button 1 while moving. A pinch zooms about its own centre, and a two-finger drag pans the zoomed view — at fit, where there is nothing to pan, it sends wheel events instead, one button 4/5 press and release per 40px. With the rail's scroll toggle on, a one-finger drag is the wheel too, at fit and zoomed alike, at the same 40px a step; a tap still clicks and two fingers still pinch and pan.
+**Gestures.** A tap moves the pointer there and left-clicks. A long press right-clicks; a long press then a drag holds button 1 while moving. A pinch zooms about its own centre, and a drag with one finger or two pans whatever part of the picture is out of view. Where there is nothing to pan, one finger does nothing and two send wheel events, one button 4/5 press and release per 40px. With `SCROLL` on, a one-finger drag is the wheel too, at fit and zoomed alike, at the same 40px a step; a tap still clicks and two fingers still pinch and pan.
 
-**The rail** is a vertical panel on the left edge of the picture, vertically centred, over it: four 44px toggles stacked, one for the soft keyboard, one for the key strip, one that arms crop mode and one that arms scroll mode, a double-headed vertical arrow, ink `--fg-dim` and accent while the thing it toggles is up. The keyboard toggle is a panel of key rules over a spacebar and the strip toggle is a single keycap carrying a caret: stacked one above the other, two drawings of a keyboard differing only in how many rules they hold are one drawing to the reader. The keyboard and the strip are independent — strip without keyboard, keyboard without strip, both, neither — and closing the keyboard by the system gesture or the IME's own hide leaves the strip where it was. It keeps the same edge in landscape.
+**What was last clicked stays in view.** When the keyboard comes up and takes the foot of the picture, the picture moves up just enough to keep the last click 44px clear of the edge, so a field tapped low on the desktop is still there to type into. A click already out of view is left alone.
 
-**The rail hides on a drag to the left over it.** It slides off the edge and leaves an 8×44 handle at its vertical centre, `--fg-dim` fill with a 1dp keyline so it separates from a light picture behind it. The hidden rail keeps the footprint the shown rail had as its hit region, transparent except for the handle: a drag to the right starting anywhere in it brings it back. That region reaches past the system's own back-gesture edge zone, which would otherwise swallow a drag starting on the handle itself. Drags starting inside that patch belong to the rail; a tap or a long press there is the host's, so whatever the host draws under the handle stays clickable. A vertical drag in the patch moves the handle along the edge, and the rail comes back at that height. It is shown on every route entry, the hidden state and the height live with the route and are not persisted, and there is no timed auto-hide.
+### The screen's bar is the shell's key bar, one row of 36
 
-**The rail takes its patch of the edge from the system back gesture.** Shown, the panel's footprint; hidden, the handle's. While the route is in front, a drag starting there belongs to the rail and the host, never to back; the rest of the edge still goes back. The patch follows the rail along the edge and is given back when the route is covered or left.
-
-### The key strip is the shell's key bar, one row of 36
-
-It is the shell's bar, cell for cell: one row of 36, cells sized to their label plus 10 px each side and never narrower than 36, the row scrolling when it is wider than the phone and fading at whichever end has cells behind it. `SUPER`, `CTRL`, `ALT`, `SHIFT`, then `ESC`, `TAB`, `←`, `↑`, `↓`, `→` and `END`. Nothing is pinned: the strip's own toggles are not repeated in it, the rail carries them. It sits above the keyboard when the keyboard is up and at the bottom edge when it is not.
+It is the shell's bar, cell for cell: one row of 36, cells sized to their label plus 10 px each side and never narrower than 36, spare width shared between the keys, the row scrolling when it is wider than its side and fading at whichever end has cells behind it. `SUPER`, `CTRL`, `ALT`, `SHIFT`, then `ESC`, `TAB` and `END`. On the other side of the rule, always under the thumb: the arrow stick, `SCROLL`, `CROP` and `KEYBOARD`, the last three toggles drawn as house glyphs and lit while what they toggle is on. `KEYBOARD` is lit only while the keyboard is really there: one the system took away, by its back gesture or a dialog, leaves the cell unlit and the next tap brings it back. It is drawn while the picture is live, above the keyboard when the keyboard is up and at the bottom edge when it is not, and closing the keyboard by the system gesture or the IME's own hide leaves it where it was. **Nothing floats over the picture**: every control is on the bar, so nothing on the desktop is covered by one.
 
 **Two rows gave the picture away.** Six equal columns across a foldable's inner screen made cells far wider than their words, and the pair stood a hand's height over the framebuffer with the keyboard under it. One row is what the shell already spends, and it leaves the picture the rest.
 
-The four modifiers arm the way the shell's do: a tap for one key, a downward drag for a count to three, a long press to latch, the label rolling to `CTRL(x2)` or `CTRL(∞)`. The arming belongs to the route, and every key spends it, the strip's and the IME's alike. `SUPER` is here where the shell's bar has none: a desktop takes a compositor chord, and the IME sends none. `SUPER` draws the ⌘-like house glyph with no word beside it; the four arrows draw their own glyphs; everything else is a mono 11 tracked word. A held arrow repeats the way the shell's does.
+The four modifiers arm the way the shell's do: a tap for one key, a downward drag for a count to three, a long press to latch, the label rolling to `CTRL(x2)` or `CTRL(∞)`. The arming belongs to the route, and every key spends it, the bar's and the IME's alike. `SUPER` is here where the shell's bar has none: a desktop takes a compositor chord, and the IME sends none. `SUPER` draws the ⌘-like house glyph with no word beside it; every other key is a mono 11 tracked word.
 
 **Struck:** `HOME`, `PGUP` and `PGDN`. The user does not use them.
 
-**Struck:** an `ENTER` cell and a `DONE` cell. The keyboard's own return key is Return, and the rail closes what the rail opened.
+**Struck:** an `ENTER` cell and a `DONE` cell. The keyboard's own return key is Return, and `KEYBOARD` closes what it opened.
 
 ### Typing is keysyms, and the IME's return key is a real Return
 
-Each typed character goes as an X keysym press and release — Latin-1 codepoints direct, everything else as `0x01000000 + codepoint`. The hidden field takes a multiline input type with a newline action, so the IME shows its ↵ rather than a checkmark that sends nothing, and a `\n` in the field is one press and release of `XK_Return`, never text. The field resets itself after each character.
+Each typed character goes as an X keysym press and release — Latin-1 codepoints direct, everything else as `0x01000000 + codepoint`. The hidden field takes a multiline input type with a newline action, so the IME shows its ↵ rather than a checkmark that sends nothing, and a `\n` in the field is one press and release of `XK_Return`, never text. The field resets itself after each character. The keyboard is told not to learn from it: what is typed at a desktop is a password as often as not.
 
 ### A rectangle cut out of the picture is saved to the gallery or held for a shell
 
-Armed, the picture stops taking pointer events for the host and takes a drag instead, which draws a rect over it in the accent and dims what falls outside; the rail's other toggles and the key strip are inert while it is armed. Releasing leaves the rect on screen with `SAVE` and `HOLD` under its lower edge, both in the accent, and a fresh drag anywhere replaces it. There is no `CANCEL`: a fresh drag replaces the box and the rail toggle leaves the mode. Crop mode disarms on either verb and on leaving the route.
+Armed, the picture stops taking pointer events for the host and takes a drag instead, which draws a rect over it in the accent and dims what falls outside; every other cell of the bar is dimmed and inert while it is armed. Releasing leaves the rect on screen with `SAVE` and `HOLD` under its lower edge, both in the accent, and a fresh drag anywhere replaces it. There is no `CANCEL`: a fresh drag replaces the box and `CROP` again leaves the mode. Crop mode disarms on either verb and on leaving the route.
 
 Both verbs map the rect's corners through the same transform the pointer uses, so the cut is in host pixels under fit and under zoom alike, clamp them to the framebuffer, refuse a rect under 8 px on either side, copy the pixels out and encode them as a PNG. **Nothing is downscaled** — a crop of a terminal is read by an agent, and deflate over flat glyphs is small already.
 
@@ -1829,7 +1833,7 @@ On Android a tap is `input tap`, a long press is a swipe that does not move for 
 
 **The window's controls are an overlay the user calls up.** A tap on the picture lays the scrim over it with the expand glyph at the top left, which opens the device's route on the same stream, the minimize dash at the top right with `PIP` beside it where the phone has picture-in-picture, `PAUSE` or `RESUME` in the middle with `SIZE` under it, and `END` alone at the foot, a word and not a glyph, as far from the dash as the window allows. Every control is a full 44-point target and speaks its name to a screen reader: `FULL SCREEN`, `PIP`, `MINIMIZE`, `SIZE`, `END`, and `SCREENS` for the bubble. A window too short for four rows of them, or too narrow for its top row, scales the whole column down rather than overlapping it. A tap anywhere on the overlay that is not one of them puts it away; nothing puts it away on a timer. Paused with the overlay down, the frame is dimmed under a small pause mark, so a frozen picture never reads as a live one. A stream that fails over a frame keeps it under the failed glyph in warning at its corner, its reason spoken. Leaving the device's route with the phone's back or the crumb brings the window back on the same stream.
 
-**The desktop window is the same window over the host's screen.** It starts three fifths of the screen wide at the top, opposite the bubble, in the framebuffer's aspect, 16:10 until the first frame says otherwise, and pinches, or steps with `SIZE`, up to the screen's width less its edges. Its overlay carries the same glyphs and `SIZE`; its middle is `PAUSE`, `RESUME` in accent, `RETRY` over a failure, or `…` while dialling. **A server that can be moved between monitors adds `MONITOR` beside `SIZE`.** RFB has no word for it, so the server is known by the name it gives in `ServerInit` and asked in its own way over an exec on the same ssh connection: wayvnc, which names itself `WayVNC`, by `wayvncctl output-cycle`. Each tap moves the server to its next monitor, the overlay staying up, and the picture follows through the server's own desktop resize; a tap the host refused leaves the word in warning until one goes through. A server known by no name draws no `MONITOR`. It shows the picture and takes no input: the expand glyph opens `/ <HOST> SCREEN` on the same connection, the rail and the key strip with it, and leaving that route floats the window back without dialling again. A desktop paused, minimized, or out of sight stops asking the server for updates; the connection stays.
+**The desktop window is the same window over the host's screen.** It starts three fifths of the screen wide at the top, opposite the bubble, in the framebuffer's aspect, 16:10 until the first frame says otherwise, and pinches, or steps with `SIZE`, up to the screen's width less its edges. Its overlay carries the same glyphs and `SIZE`; its middle is `PAUSE`, `RESUME` in accent, `RETRY` over a failure, or `…` while dialling. **A server that can be moved between monitors adds `MONITOR` beside `SIZE`.** RFB has no word for it, so the server is known by the name it gives in `ServerInit` and asked in its own way over an exec on the same ssh connection: wayvnc, which names itself `WayVNC`, by `wayvncctl output-cycle`. Each tap moves the server to its next monitor, the overlay staying up, and the picture follows through the server's own desktop resize; a tap the host refused leaves the word in warning until one goes through. A server known by no name draws no `MONITOR`. It shows the picture and takes no input: the expand glyph opens `/ <HOST> SCREEN` on the same connection, the bar with it, and leaving that route floats the window back without dialling again. A desktop paused, minimized, or out of sight stops asking the server for updates; the connection stays.
 
 **Minimizing is not closing.** The minimize dash, or a window dragged more than half past a side edge, folds it into the bubble, its row still in accent in the list. Nothing is seen there, so the stream pauses there the way it does with the app in the background. A tap on that row in the list opens the window again where it was and resumes it, unless the user had paused it first; any other row moves the stream there.
 
@@ -1839,7 +1843,7 @@ On Android a tap is `input tap`, a long press is a swipe that does not move for 
 
 **The bubble tucks into the edge.** Dropped more than half past a side edge, the bubble leaves for the handle, folding every window and keeping every stream held and paused, so the handle stays in accent. A tap on the handle brings the bubble back with the list open, a held row in accent, one tap from its window.
 
-**The edge tab and the resting bubble take their patch of the edge from the system back gesture**, the way the screen's rail does: a drag starting on either is theirs, never back. A bubble being dragged or opened into the list takes none, and neither does a tab that is not showing.
+**The edge tab and the resting bubble take their patch of the edge from the system back gesture**: a drag starting on either is theirs, never back. A bubble being dragged or opened into the list takes none, and neither does a tab that is not showing.
 
 **The loop runs only while someone can see it.** `PAUSE` on the crumb or the window's controls cancels the exec, so the host stops capturing, not only stops sending; the last frame stays, dimmed, under `RESUME`, and the route takes no input. The app going to the background, or into the agents window or the other screen's, pauses it the same way and brings it back on return, unless the user had paused it first. Back from the background, a window or list whose connection died dials once again by itself; a second failure shows its reason, and `RETRY`, or for the list a tap on the host's label, dials anew. A tab that moves the stream to another device ends the one before it.
 
@@ -2341,7 +2345,7 @@ The block draws the shell's own bar from the stored layout, at the width the pan
 
 **The default is no row.** Every change is written at once and every open shell redraws its bar on the next frame. `BACK TO DEFAULT` deletes the row rather than writing the default down, so a layout never changed follows the app's own when that moves; with nothing changed it reads `DEFAULT · IN USE` and does nothing. A row that does not parse is the default, a name the app no longer knows is dropped, and a row without `KEYBOARD` gets it back at the end of the pinned side.
 
-**The screen's key strip is not arranged here.** It is a different bar with different keys, and its arrows stay cells.
+**The screen's bar is not arranged here.** It is a different bar with different keys, and its arrows are always the stick.
 
 ### A bundle carries the phone to another phone
 

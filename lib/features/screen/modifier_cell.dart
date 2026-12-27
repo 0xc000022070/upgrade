@@ -6,6 +6,13 @@ import 'package:upgrade/design/icons/upgrade_icons.dart';
 import 'package:upgrade/platform/vnc/arming.dart';
 import 'package:upgrade/platform/vnc/keysyms.dart';
 
+const stickKeysyms = {
+  AxisDirection.up: Keysyms.up,
+  AxisDirection.down: Keysyms.down,
+  AxisDirection.left: Keysyms.left,
+  AxisDirection.right: Keysyms.right,
+};
+
 class ModifierCell extends StatelessWidget {
   const ModifierCell({
     super.key,

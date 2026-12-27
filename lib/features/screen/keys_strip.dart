@@ -2,19 +2,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:upgrade/design/tokens.dart';
+import 'package:upgrade/design/components/arrow_stick.dart';
 import 'package:upgrade/design/components/key_bar.dart';
 import 'package:upgrade/design/components/key_cell.dart';
 import 'package:upgrade/design/icons/upgrade_icons.dart';
 import 'package:upgrade/platform/vnc/arming.dart';
 import 'package:upgrade/platform/vnc/keysyms.dart';
 import 'package:upgrade/features/screen/modifier_cell.dart';
-
-typedef _StripKey = ({
-  String label,
-  int keysym,
-  UpgradeIcons? icon,
-  bool repeats,
-});
 
 /// `SUPER` is here where the terminal's bar has none: a desktop takes a compositor chord,
 /// and that never comes from the IME.
@@ -25,55 +19,43 @@ const _stripModifiers = <StickyModifier>[
   StickyModifier.shift,
 ];
 
-const _stripKeys = <_StripKey>[
-  (label: 'ESC', keysym: Keysyms.escape, icon: null, repeats: false),
-  (label: 'TAB', keysym: Keysyms.tab, icon: null, repeats: false),
-  (
-    label: 'LEFT',
-    keysym: Keysyms.left,
-    icon: UpgradeIcons.arrowLeft,
-    repeats: true,
-  ),
-  (label: 'UP', keysym: Keysyms.up, icon: UpgradeIcons.arrowUp, repeats: true),
-  (
-    label: 'DOWN',
-    keysym: Keysyms.down,
-    icon: UpgradeIcons.arrowDown,
-    repeats: true,
-  ),
-  (
-    label: 'RIGHT',
-    keysym: Keysyms.right,
-    icon: UpgradeIcons.arrowRight,
-    repeats: true,
-  ),
-  (label: 'END', keysym: Keysyms.end, icon: null, repeats: false),
+const _stripKeys = <(String, int)>[
+  ('ESC', Keysyms.escape),
+  ('TAB', Keysyms.tab),
+  ('END', Keysyms.end),
 ];
+
+const _inertOpacity = 0.35;
 
 /// A hidden [EditableText] is the only way to a soft keyboard's characters: Android
 /// delivers typing as editing operations on a text field, not as key events, so each
 /// typed character goes as an X keysym read off the field's value as it changes. The
-/// field is mounted for as long as the route is, so raising the strip never raises the
-/// keyboard and hiding the keyboard never takes the strip down.
+/// field is mounted for as long as the route is, live or not.
 class KeysLayer extends StatefulWidget {
   const KeysLayer({
     super.key,
-    required this.stripVisible,
-    required this.keyboardOpen,
+    required this.live,
+    required this.imeShown,
+    required this.scrollArmed,
+    required this.onScroll,
+    required this.cropArmed,
+    required this.onCrop,
     required this.onCharacter,
     required this.onKeysym,
-    required this.onKeyboardClosed,
   });
 
-  final bool stripVisible;
-  final bool keyboardOpen;
+  final bool live;
+
+  final bool imeShown;
+
+  final bool scrollArmed;
+  final VoidCallback onScroll;
+
+  final bool cropArmed;
+  final VoidCallback onCrop;
 
   final void Function(String character, Set<StickyModifier> sticky) onCharacter;
   final void Function(int keysym, Set<StickyModifier> sticky) onKeysym;
-
-  /// The system back gesture and the IME's own hide close the keyboard without asking the
-  /// rail, and losing focus is the only signal either of those leaves.
-  final VoidCallback onKeyboardClosed;
 
   @override
   State<KeysLayer> createState() => _KeysLayerState();
@@ -93,22 +75,6 @@ class _KeysLayerState extends State<KeysLayer> {
   void initState() {
     super.initState();
     _focus.addListener(_onFocusChanged);
-    if (widget.keyboardOpen) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _focus.requestFocus(),
-      );
-    }
-  }
-
-  @override
-  void didUpdateWidget(KeysLayer old) {
-    super.didUpdateWidget(old);
-    if (widget.keyboardOpen == old.keyboardOpen) return;
-    if (widget.keyboardOpen) {
-      _focus.requestFocus();
-    } else {
-      _focus.unfocus();
-    }
   }
 
   @override
@@ -119,8 +85,18 @@ class _KeysLayerState extends State<KeysLayer> {
     super.dispose();
   }
 
-  void _onFocusChanged() {
-    if (!_focus.hasFocus && widget.keyboardOpen) widget.onKeyboardClosed();
+  void _onFocusChanged() => setState(() {});
+
+  bool get _keyboardUp => widget.imeShown && _focus.hasFocus;
+
+  void _onKeyboard() {
+    if (_keyboardUp) {
+      _focus.unfocus();
+    } else if (_focus.hasFocus) {
+      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+    } else {
+      _focus.requestFocus();
+    }
   }
 
   void _onChanged(String value) {
@@ -174,8 +150,11 @@ class _KeysLayerState extends State<KeysLayer> {
       cursorColor: context.tokens.accent,
       backgroundCursorColor: context.tokens.borderSubtle,
       onChanged: _onChanged,
+      // The default drops the focus, and the keyboard, when a mouse or stylus presses a key.
+      onTapOutside: (_) {},
       autocorrect: false,
       enableSuggestions: false,
+      enableIMEPersonalizedLearning: false,
       smartDashesType: SmartDashesType.disabled,
       smartQuotesType: SmartQuotesType.disabled,
       // `maxLines: null` is part of the same switch: [EditableText] treats a single-line
@@ -189,40 +168,84 @@ class _KeysLayerState extends State<KeysLayer> {
 
   @override
   Widget build(BuildContext context) {
-    // The field holds its own slot whether the strip is up or not. Moving it reparents the
+    // The field holds its own slot whether the bar is drawn or not. Moving it reparents the
     // [EditableText], which disposes its element and takes the focus, and with the focus the
-    // keyboard: raising the strip would then close the keyboard.
+    // keyboard.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
-      children: [
-        widget.stripVisible ? _strip() : const SizedBox.shrink(),
-        _field,
-      ],
+      children: [widget.live ? _bar() : const SizedBox.shrink(), _field],
     );
   }
 
-  Widget _strip() {
+  Widget _bar() {
+    Widget cell(
+      String label,
+      VoidCallback onTap, {
+      UpgradeIcons? icon,
+      bool armed = false,
+    }) => KeyCell(
+      key: ValueKey('key-$label'),
+      label: label,
+      icon: icon,
+      armed: armed,
+      minWidth: KeyBar.height,
+      padding: KeyBar.cellPadding,
+      onTap: onTap,
+    );
+    Widget held(Widget child) => IgnorePointer(
+      ignoring: widget.cropArmed,
+      child: Opacity(
+        opacity: widget.cropArmed ? _inertOpacity : 1,
+        child: child,
+      ),
+    );
+    void key(int keysym) =>
+        _send(() => widget.onKeysym(keysym, _arming.sticky));
     return KeyBar(
       keys: [
         for (final modifier in _stripModifiers)
-          ModifierCell(
-            key: ValueKey('key-${modifier.label}'),
-            modifier: modifier,
-            arming: _arming,
-            onArming: (next) => setState(() => _arming = next),
+          held(
+            ModifierCell(
+              key: ValueKey('key-${modifier.label}'),
+              modifier: modifier,
+              arming: _arming,
+              onArming: (next) => setState(() => _arming = next),
+            ),
           ),
-        for (final key in _stripKeys)
-          KeyCell(
-            key: ValueKey('key-${key.label}'),
-            label: key.label,
-            icon: key.icon,
-            repeats: key.repeats,
-            minWidth: KeyBar.height,
-            padding: KeyBar.cellPadding,
-            onTap: () =>
-                _send(() => widget.onKeysym(key.keysym, _arming.sticky)),
+        for (final (label, keysym) in _stripKeys)
+          held(cell(label, () => key(keysym))),
+      ],
+      pinned: [
+        held(
+          ArrowStick(
+            key: const ValueKey('key-ARROWS'),
+            height: KeyBar.height,
+            onArrow: (direction) => key(stickKeysyms[direction]!),
           ),
+        ),
+        held(
+          cell(
+            'SCROLL',
+            widget.onScroll,
+            icon: UpgradeIcons.scroll,
+            armed: widget.scrollArmed,
+          ),
+        ),
+        cell(
+          'CROP',
+          widget.onCrop,
+          icon: UpgradeIcons.crop,
+          armed: widget.cropArmed,
+        ),
+        held(
+          cell(
+            'KEYBOARD',
+            _onKeyboard,
+            icon: UpgradeIcons.keyboard,
+            armed: _keyboardUp,
+          ),
+        ),
       ],
     );
   }

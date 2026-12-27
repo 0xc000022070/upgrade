@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:upgrade/design/tokens.dart';
@@ -83,8 +84,13 @@ class _ArrowStickState extends State<ArrowStick> {
     _repeat.stop();
     setState(() => _held = direction);
     if (direction == null) return;
+    _send(direction);
+    _repeat.start(() => _send(direction));
+  }
+
+  void _send(AxisDirection direction) {
+    HapticFeedback.selectionClick();
     widget.onArrow(direction);
-    _repeat.start(() => widget.onArrow(direction));
   }
 
   @override
@@ -119,34 +125,38 @@ class _ArrowStickState extends State<ArrowStick> {
         child: Semantics(
           label: 'ARROWS',
           excludeSemantics: true,
-          child: SizedBox(
-            width: widget.width,
-            height: widget.height,
-            child: Padding(
-              padding: const EdgeInsets.all(Spacing.sm),
-              child: Stack(
-                children: [
-                  arm(
-                    AxisDirection.up,
-                    UpgradeIcons.arrowUp,
-                    Alignment.topCenter,
-                  ),
-                  arm(
-                    AxisDirection.down,
-                    UpgradeIcons.arrowDown,
-                    Alignment.bottomCenter,
-                  ),
-                  arm(
-                    AxisDirection.left,
-                    UpgradeIcons.arrowLeft,
-                    Alignment.centerLeft,
-                  ),
-                  arm(
-                    AxisDirection.right,
-                    UpgradeIcons.arrowRight,
-                    Alignment.centerRight,
-                  ),
-                ],
+          child: Align(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: SizedBox(
+              width: widget.width,
+              height: widget.height,
+              child: Padding(
+                padding: const EdgeInsets.all(Spacing.sm),
+                child: Stack(
+                  children: [
+                    arm(
+                      AxisDirection.up,
+                      UpgradeIcons.arrowUp,
+                      Alignment.topCenter,
+                    ),
+                    arm(
+                      AxisDirection.down,
+                      UpgradeIcons.arrowDown,
+                      Alignment.bottomCenter,
+                    ),
+                    arm(
+                      AxisDirection.left,
+                      UpgradeIcons.arrowLeft,
+                      Alignment.centerLeft,
+                    ),
+                    arm(
+                      AxisDirection.right,
+                      UpgradeIcons.arrowRight,
+                      Alignment.centerRight,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

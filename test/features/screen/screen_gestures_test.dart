@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/features/screen/framebuffer_view.dart';
 
 import '../../support/themed_app.dart';
@@ -17,7 +18,11 @@ class Recorder {
   final List<(Offset, bool)> wheels = [];
 }
 
-Future<Recorder> pumpView(WidgetTester tester, {bool scrolling = false}) async {
+Future<Recorder> pumpView(
+  WidgetTester tester, {
+  bool scrolling = false,
+  Size viewport = _viewport,
+}) async {
   final recorder = Recorder();
   await tester.pumpWidget(
     Theme(
@@ -26,8 +31,8 @@ Future<Recorder> pumpView(WidgetTester tester, {bool scrolling = false}) async {
         textDirection: TextDirection.ltr,
         child: Center(
           child: SizedBox(
-            width: _viewport.width,
-            height: _viewport.height,
+            width: viewport.width,
+            height: viewport.height,
             child: FramebufferView(
               // A real [ui.Image] in a widget test needs the engine's decoder.
               image: null,
@@ -255,6 +260,47 @@ void main() {
       expect(recorder.clicks, hasLength(1));
     },
   );
+
+  testWidgets('one finger pans a picture taller than its window', (
+    tester,
+  ) async {
+    const window = Size(400, 125);
+    final recorder = await pumpView(tester, viewport: window);
+    final centre = tester.getCenter(find.byType(FramebufferView));
+
+    await tester.tapAt(centre);
+    await tester.pumpAndSettle();
+    await tester.dragFrom(centre, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    await tester.tapAt(centre);
+    await tester.pumpAndSettle();
+
+    expect(recorder.wheels, isEmpty);
+    expect(recorder.clicks, hasLength(2));
+    expect(
+      recorder.clicks.last.dy - recorder.clicks.first.dy,
+      closeTo(100 * 1920 / 400, 1),
+    );
+  });
+
+  testWidgets('a window that loses its foot keeps the last click in it', (
+    tester,
+  ) async {
+    final before = await pumpView(tester, viewport: const Size(400, 225));
+    await tester.tapAt(
+      tester.getTopLeft(find.byType(FramebufferView)) + const Offset(200, 150),
+    );
+    await tester.pumpAndSettle();
+
+    final after = await pumpView(tester, viewport: const Size(400, 125));
+    await tester.tapAt(
+      tester.getBottomLeft(find.byType(FramebufferView)) +
+          const Offset(200, -TapTargets.minHeight),
+    );
+    await tester.pumpAndSettle();
+
+    expect(after.clicks.single.dy, closeTo(before.clicks.single.dy, 1));
+  });
 
   testWidgets('without scroll armed a one-finger drag sends nothing', (
     tester,

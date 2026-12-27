@@ -31,7 +31,7 @@ class FramebufferView extends StatefulWidget {
 
   final bool cropping;
 
-  /// One finger turns the wheel instead of doing nothing; a tap still clicks.
+  /// One finger turns the wheel instead of panning; a tap still clicks.
   final bool scrolling;
 
   final void Function(CropRect rect, CropTarget target)? onCrop;
@@ -70,6 +70,8 @@ class _FramebufferViewState extends State<FramebufferView> {
 
   static const _wheelStep = 40.0;
   double _wheelTravel = 0.0;
+
+  Offset? _pointed;
 
   Offset? _cropStart;
   Offset? _cropEnd;
@@ -123,6 +125,7 @@ class _FramebufferViewState extends State<FramebufferView> {
   void _sync(Size viewport) {
     if (_transform.viewport != viewport ||
         _transform.framebuffer != widget.framebufferSize) {
+      final old = _transform;
       _transform = ScreenTransform(
         framebuffer: widget.framebufferSize,
         viewport: viewport,
@@ -133,6 +136,13 @@ class _FramebufferViewState extends State<FramebufferView> {
             : 1.0,
         pan: _transform.pan,
       );
+      final pointed = _pointed;
+      if (pointed != null &&
+          viewport.height < old.viewport.height &&
+          old.framebuffer == widget.framebufferSize &&
+          old.shows(pointed)) {
+        _transform = _transform.showing(pointed, margin: TapTargets.minHeight);
+      }
     }
   }
 
@@ -150,11 +160,14 @@ class _FramebufferViewState extends State<FramebufferView> {
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
-    // One finger is a tap, a long press or a long-press drag — never a pan.
     if (details.pointerCount < 2) {
       if (widget.scrolling) {
         _wheelTravel += details.focalPointDelta.dy;
         _wheel(details.localFocalPoint);
+      } else if (_transform.canPan) {
+        setState(
+          () => _transform = _transform.pannedBy(details.focalPointDelta),
+        );
       }
       return;
     }
@@ -276,10 +289,11 @@ class _FramebufferViewState extends State<FramebufferView> {
           }
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTapUp: (details) =>
-                widget.onClick(transform.toFramebuffer(details.localPosition)),
+            onTapUp: (details) => widget.onClick(
+              _pointed = transform.toFramebuffer(details.localPosition),
+            ),
             onLongPressStart: (details) => widget.onRightClick(
-              transform.toFramebuffer(details.localPosition),
+              _pointed = transform.toFramebuffer(details.localPosition),
             ),
             // The right-click has already gone by then, and the drag opens with button 1 down at the
             // first move — which is how a drag out of a context menu behaves on the host too.

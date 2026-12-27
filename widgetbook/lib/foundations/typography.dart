@@ -74,6 +74,7 @@ final typographyUseCases = [
         'ui': FontFamilies.ui,
         'mono': FontFamilies.mono,
         'monoSymbols': FontFamilies.monoSymbols,
+        'monoTechnical': FontFamilies.monoTechnical,
       };
       return Stage(
         children: [
@@ -82,9 +83,12 @@ final typographyUseCases = [
               'FontFamilies.$role',
               note: family,
               child: Text(
-                family == FontFamilies.monoSymbols
-                    ? '\ue0a0 \uf113 \uf07b \ue702 \uf489'
-                    : 'ABCDEFGHIJKLM abcdefghijklm 0123456789 /\\|-_',
+                switch (family) {
+                  FontFamilies.monoSymbols =>
+                    '\ue0a0 \uf113 \uf07b \ue702 \uf489',
+                  FontFamilies.monoTechnical => '\u23f5 \u23f8 \u23fa',
+                  _ => 'ABCDEFGHIJKLM abcdefghijklm 0123456789 /\\|-_',
+                },
                 style: TextStyle(
                   fontFamily: family,
                   fontSize: 18,

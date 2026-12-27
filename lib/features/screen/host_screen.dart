@@ -23,7 +23,6 @@ import 'package:upgrade/features/screen/framebuffer_view.dart';
 import 'package:upgrade/features/screen/keys_strip.dart';
 import 'package:upgrade/features/screen/screen_controller.dart';
 import 'package:upgrade/features/screen/screen_preview.dart';
-import 'package:upgrade/features/screen/screen_rail.dart';
 import 'package:upgrade/features/screen/screen_transform.dart';
 import 'package:upgrade/brand.dart';
 
@@ -86,16 +85,11 @@ class _HostScreenRouteState extends ConsumerState<HostScreenRoute> {
   ScreenPreviews? _previews;
   Timer? _previewTimer;
 
-  bool _stripOpen = false;
-  bool _keyboardOpen = false;
-
   bool _cropArmed = false;
   bool _scrollArmed = false;
 
   String? _notice;
   Timer? _noticeTimer;
-
-  bool _railHidden = false;
 
   bool _away = false;
   int _previewedFrame = 0;
@@ -180,12 +174,6 @@ class _HostScreenRouteState extends ConsumerState<HostScreenRoute> {
     super.dispose();
   }
 
-  /// The IME went down on its own — the system back gesture, or its own hide key. The strip
-  /// stays exactly where it was.
-  void _onKeyboardClosed() {
-    if (_keyboardOpen) setState(() => _keyboardOpen = false);
-  }
-
   /// The encode runs before the first await so it reads the frame the user drew on rather
   /// than the next one.
   Future<void> _onCrop(CropRect rect, CropTarget target) async {
@@ -236,6 +224,8 @@ class _HostScreenRouteState extends ConsumerState<HostScreenRoute> {
   Widget build(BuildContext context) {
     final host =
         ref.watch(registeredHostProvider(widget.host.id)) ?? widget.host;
+    // Above the scaffold, which takes the inset out of what its body sees.
+    final imeShown = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       backgroundColor: context.tokens.mediaBackdrop,
       resizeToAvoidBottomInset: true,
@@ -252,53 +242,23 @@ class _HostScreenRouteState extends ConsumerState<HostScreenRoute> {
                 onEdit: _editHost,
               ),
               Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: _Body(
-                        controller: _controller,
-                        cropping: _cropArmed,
-                        scrolling: _scrollArmed,
-                        onCrop: _onCrop,
-                        onEdit: _editHost,
-                      ),
-                    ),
-                    // Only where the rail itself is: the [Align] hit-tests nothing of its own, so every tap
-                    // that misses a toggle still reaches the framebuffer under it.
-                    if (_controller.phase is ScreenLive)
-                      Positioned.fill(
-                        child: ScreenRail(
-                          keyboardOpen: _keyboardOpen,
-                          stripOpen: _stripOpen,
-                          cropArmed: _cropArmed,
-                          scrollArmed: _scrollArmed,
-                          hidden: _railHidden,
-                          onKeyboard: () {
-                            if (_cropArmed) return;
-                            setState(() => _keyboardOpen = !_keyboardOpen);
-                          },
-                          onStrip: () {
-                            if (_cropArmed) return;
-                            setState(() => _stripOpen = !_stripOpen);
-                          },
-                          onCrop: () =>
-                              setState(() => _cropArmed = !_cropArmed),
-                          onScroll: () {
-                            if (_cropArmed) return;
-                            setState(() => _scrollArmed = !_scrollArmed);
-                          },
-                          onHide: () => setState(() => _railHidden = true),
-                          onShow: () => setState(() => _railHidden = false),
-                        ),
-                      ),
-                  ],
+                child: _Body(
+                  controller: _controller,
+                  cropping: _cropArmed,
+                  scrolling: _scrollArmed,
+                  onCrop: _onCrop,
+                  onEdit: _editHost,
                 ),
               ),
               // Mounted for the whole route: it carries the hidden field the IME writes into, and
-              // unmounting it with the strip would take the keyboard down with the strip.
+              // unmounting it with the bar would take the keyboard down with the bar.
               KeysLayer(
-                stripVisible: _stripOpen,
-                keyboardOpen: _keyboardOpen,
+                live: _controller.phase is ScreenLive,
+                imeShown: imeShown,
+                scrollArmed: _scrollArmed,
+                onScroll: () => setState(() => _scrollArmed = !_scrollArmed),
+                cropArmed: _cropArmed,
+                onCrop: () => setState(() => _cropArmed = !_cropArmed),
                 onCharacter: (character, sticky) {
                   if (_cropArmed) return;
                   _controller.typeCharacter(character, sticky: sticky);
@@ -307,7 +267,6 @@ class _HostScreenRouteState extends ConsumerState<HostScreenRoute> {
                   if (_cropArmed) return;
                   _controller.sendKeysym(keysym, sticky: sticky);
                 },
-                onKeyboardClosed: _onKeyboardClosed,
               ),
             ],
           ),
