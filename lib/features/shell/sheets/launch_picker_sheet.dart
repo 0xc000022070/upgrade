@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:vector_graphics/vector_graphics.dart';
+import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import 'package:upgrade/data/pinned_host_key.dart';
 import 'package:upgrade/application/agents/agents.dart';
@@ -56,7 +56,7 @@ class LaunchLogo extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => VectorGraphic(
+  Widget build(BuildContext context) => createCompatVectorGraphic(
     loader: AssetBytesLoader(asset),
     width: _logo,
     height: _logo,

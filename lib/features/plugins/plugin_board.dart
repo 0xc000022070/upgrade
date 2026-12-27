@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import 'package:vector_graphics/vector_graphics.dart';
+import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import 'package:upgrade/data/plugins/installed.dart';
 import 'package:upgrade/data/plugin_emblems.dart';
@@ -107,7 +107,7 @@ class _NodeFace extends StatelessWidget {
             size: size * 0.4,
             color: tokens.textDisabled,
           )
-        : VectorGraphic(
+        : createCompatVectorGraphic(
             loader: AssetBytesLoader(emblem!.asset),
             width: size * 0.56,
             height: size * 0.56,

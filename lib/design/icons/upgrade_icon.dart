@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import 'package:vector_graphics/vector_graphics.dart';
+import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import 'package:upgrade/design/colors.dart';
 import 'package:upgrade/design/effects/glitch.dart';
@@ -28,7 +28,7 @@ class UpgradeIcon extends StatelessWidget {
   final List<GlitchStep> steps;
 
   Widget _svg({required bool asSignal, required Color paint}) {
-    return VectorGraphic(
+    return createCompatVectorGraphic(
       loader: AssetBytesLoader(asSignal ? icon.signalAsset : icon.asset),
       width: size,
       height: size,

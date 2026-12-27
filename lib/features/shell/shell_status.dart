@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import 'package:vector_graphics/vector_graphics.dart';
+import 'package:vector_graphics/vector_graphics_compat.dart';
 
 import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/design/tokens.dart';
@@ -69,7 +69,7 @@ class ShellStateMark extends StatelessWidget {
       null => null,
     };
     if (logo == null) return ShellStateDot(state: session.state);
-    return VectorGraphic(
+    return createCompatVectorGraphic(
       loader: AssetBytesLoader(logo),
       width: IconSizes.glyph,
       height: IconSizes.glyph,
