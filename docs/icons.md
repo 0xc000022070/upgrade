@@ -118,6 +118,7 @@ The variant is drawn only inside the icon-glitch event. It is not a static icon 
 | Name | Meaning | Node class | Modifier | Min size |
 |---|---|---|---|---:|
 | keyboard | The soft keyboard: a panel of key rules over a spacebar | None | Container is the meaning | 16 px |
+| new-line | A new line in the text: down, then back to the margin | None | None | 16 px |
 | keys | The modifier strip: one keycap carrying a caret | None | Container is the meaning | 20 px |
 | super | The super key: a centre cap with four corner tabs | None | None | 16 px |
 | crop | Two overlapping corner rules marking a region | None | None | 16 px |

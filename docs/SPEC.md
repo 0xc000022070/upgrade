@@ -1411,9 +1411,11 @@ Every sentence a failure is worded with is written once — the ssh lines, the t
 
 ### The key bar is one row of 36, and it keeps its last cell
 
-A bar at the bottom of the route, always drawn, above the IME when it is open, landscape included. Cells sized to their label plus 10 px each side, never narrower than 36, the hit area the full row height. `FIND` is at the head, then `CTRL`, `ALT`, `SHIFT`, `ESC`, `TAB` and `END` in the strip's marks and the strip's mono. That is the default layout, and `[ KEY BAR ]` on SYS rearranges it. The bar's keys go through the byte table — `ESC` `1b`, `TAB` `09`, arrows `1b 5b 41..44`, `END` `1b 5b 46`, Return `0d`, backspace `7f` — and `CTRL` turns the next letter into its control byte while `ALT` prefixes it with `1b`.
+A bar at the bottom of the route, always drawn, above the IME when it is open, landscape included. Cells sized to their label plus 10 px each side, never narrower than 36, the hit area the full row height. `NEW LINE` is at the head as its glyph, then `CTRL`, `ALT`, `SHIFT`, `ESC`, `TAB`, `FIND` and `END` in the strip's marks and the strip's mono. That is the default layout, and `[ KEY BAR ]` on SYS rearranges it. The bar's keys go through the byte table — `ESC` `1b`, `TAB` `09`, arrows `1b 5b 41..44`, `END` `1b 5b 46`, Return `0d`, `NEW LINE` `0a`, backspace `7f` — and `CTRL` turns the next letter into its control byte while `ALT` prefixes it with `1b`.
 
 **`SHIFT` is for the keys the IME has no shifted form of.** A shifted arrow goes as `1b 5b 31 3b 32 41..44` and `SHIFT TAB` as `1b 5b 5a`, which is what an agent's TUI reads as a mode switch or a history walk. On a typed character it does nothing: the soft keyboard has already chosen the capital.
+
+**`NEW LINE` is Shift+Enter in one tap.** It has the head of the row because that is the one place on the scrolling side a phone never cuts. It sends a bare line feed, `0a`, and `SHIFT` then Return on the soft keyboard sends the same. Claude Code, Codex and opencode take it as a new line in the prompt without sending it, and it needs no keyboard mode from the terminal, tmux or herdr. A plain shell takes it as Return. What is typed stays unsent across it, so `SEND` is still offered after it.
 
 **The IME belongs to the terminal.** The view takes text input itself through a focus node the route owns, and the keyboard toggle focuses and unfocuses it. Because a modifier has to reach characters the IME types straight into the terminal, the armed set lives on the session and is applied where the terminal's output becomes bytes.
 

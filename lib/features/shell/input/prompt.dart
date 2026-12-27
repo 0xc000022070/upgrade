@@ -156,7 +156,7 @@ class Prompt {
 
   static bool _ends(Uint8List bytes) => bytes.any(
     (byte) => switch (byte) {
-      0x03 || 0x04 || 0x0a || 0x0d || 0x15 => true,
+      0x03 || 0x04 || 0x0d || 0x15 => true,
       _ => false,
     },
   );

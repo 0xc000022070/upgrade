@@ -34,6 +34,7 @@ enum UpgradeIcons {
   monitor('monitor'),
   more('more'),
   network('network'),
+  newLine('new-line'),
   note('note'),
   pause('pause'),
   pending('pending'),

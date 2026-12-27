@@ -1,6 +1,7 @@
 abstract final class Keysyms {
   static const backSpace = 0xFF08;
   static const tab = 0xFF09;
+  static const lineFeed = 0xFF0A;
   static const enter = 0xFF0D;
   static const escape = 0xFF1B;
   static const left = 0xFF51;

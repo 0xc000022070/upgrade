@@ -27,8 +27,8 @@ abstract interface class BarArranger {
   Widget zoneEnd({required bool pinned});
 }
 
-/// `SHIFT` only reaches the arrows and `TAB`: the soft keyboard already applies its own to
-/// what it types. No `SUPER`, which belongs to a compositor and not to a terminal.
+/// `SHIFT` only reaches the arrows, `TAB` and Return: the soft keyboard already applies its
+/// own to what it types. No `SUPER`, which belongs to a compositor and not to a terminal.
 const _barModifiers = {
   BarItem.ctrl: StickyModifier.ctrl,
   BarItem.alt: StickyModifier.alt,
@@ -158,6 +158,9 @@ class ShellBar extends StatelessWidget {
     ],
     BarItem.esc => [_key('ESC', Keysyms.escape)],
     BarItem.tab => [_key('TAB', Keysyms.tab)],
+    BarItem.newLine => [
+      _key('NEW LINE', Keysyms.lineFeed, icon: UpgradeIcons.newLine),
+    ],
     BarItem.end => [_key('END', Keysyms.end)],
     BarItem.arrows when layout.stick => [
       ArrowStick(

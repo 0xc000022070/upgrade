@@ -11,6 +11,7 @@ void main() {
       expect(stripBytes(Keysyms.escape, none()), [0x1b]);
       expect(stripBytes(Keysyms.tab, none()), [0x09]);
       expect(stripBytes(Keysyms.enter, none()), [0x0d]);
+      expect(stripBytes(Keysyms.lineFeed, none()), [0x0a]);
       expect(stripBytes(Keysyms.backSpace, none()), [0x7f]);
     });
 
@@ -121,6 +122,12 @@ void main() {
     test('SHIFT changes nothing: the keyboard already shifted it', () {
       expect(typedBytes('A', armed(StickyModifier.shift)), [0x41]);
       expect(typedBytes('a', armed(StickyModifier.shift)), [0x61]);
+    });
+
+    test('SHIFT with Return is a line feed, typed or pressed', () {
+      expect(typedBytes('\r', armed(StickyModifier.shift)), [0x0a]);
+      expect(stripBytes(Keysyms.enter, armed(StickyModifier.shift)), [0x0a]);
+      expect(typedBytes('\r', none()), [0x0d]);
     });
 
     test('a character outside ASCII goes as its own bytes', () {

@@ -9,6 +9,7 @@ enum BarItem {
   shift('SHIFT'),
   esc('ESC'),
   tab('TAB'),
+  newLine('NEW LINE'),
   arrows('ARROWS'),
   end('END'),
   attach('ATTACH'),
@@ -32,12 +33,13 @@ class BarLayout {
 
   static const house = BarLayout(
     keys: [
-      BarItem.find,
+      BarItem.newLine,
       BarItem.ctrl,
       BarItem.alt,
       BarItem.shift,
       BarItem.esc,
       BarItem.tab,
+      BarItem.find,
       BarItem.end,
     ],
     pinned: [BarItem.arrows, BarItem.attach, BarItem.voice, BarItem.keyboard],

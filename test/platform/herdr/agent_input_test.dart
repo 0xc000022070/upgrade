@@ -94,6 +94,16 @@ void main() {
     expect(input.hasText, isFalse);
   });
 
+  test('a line feed keeps the text pending until Enter', () {
+    final input = AgentInputActivity();
+    input.observe(_bytes('\n'));
+    expect(input.hasText, isFalse);
+    input.observe(_bytes('first\n'));
+    expect(input.hasText, isTrue);
+    input.observe(_bytes('\r'));
+    expect(input.hasText, isFalse);
+  });
+
   test('bracketed multiline paste stays pending until Enter', () {
     final input = AgentInputActivity();
     input.observe(_bytes('\x1b[200~first\nsecond\x1b[201~'));

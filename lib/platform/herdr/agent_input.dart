@@ -84,7 +84,7 @@ class AgentInputActivity {
         }
         continue;
       }
-      if (!_pasting && (rune == 0x0a || rune == 0x0d)) {
+      if (!_pasting && rune == 0x0d) {
         clear();
         continue;
       }
@@ -92,7 +92,7 @@ class AgentInputActivity {
         if (_characters.isNotEmpty && _characters.removeLast()) _nonBlank--;
         continue;
       }
-      if (!_pasting && rune < 0x20) {
+      if (!_pasting && rune < 0x20 && rune != 0x0a) {
         _loseTrack();
         continue;
       }

@@ -151,6 +151,21 @@ void main() {
       ]);
     });
 
+    testWidgets('NEW LINE is a line feed, in reach on a phone', (tester) async {
+      tester.view.physicalSize = const Size(412, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final record = await pumpBar(tester);
+      Rect box(String label) =>
+          tester.getRect(find.byKey(ValueKey('bar-$label')));
+
+      expect(box('NEW LINE').right, lessThanOrEqualTo(box('ARROWS').left));
+      await tapCell(tester, 'NEW LINE');
+      expect(record.sent, [
+        [0x0a],
+      ]);
+    });
+
     testWidgets('the bar carries SHIFT and no SUPER', (tester) async {
       await pumpBar(tester);
 
@@ -199,8 +214,8 @@ void main() {
     Rect box(String label) =>
         tester.getRect(find.byKey(ValueKey('bar-$label')));
 
-    expect(box('find').left, 0);
-    expect(box('CTRL').left, box('find').right);
+    expect(box('NEW LINE').left, 0);
+    expect(box('CTRL').left, box('NEW LINE').right);
     expect(box('END').right, closeTo(box('ARROWS').left - 1, 0.01));
 
     await tester.tapAt(box('ESC').centerLeft + const Offset(1, 0));
@@ -591,7 +606,7 @@ void main() {
       // From the head of the strip: at this width the cells past it are half under the fixed
       // half of the bar, where a drag is not a scroll.
       await tester.drag(
-        find.byKey(const ValueKey('bar-find')),
+        find.byKey(const ValueKey('bar-NEW LINE')),
         const Offset(-600, 0),
       );
       await tester.pumpAndSettle();
@@ -629,16 +644,8 @@ void main() {
   });
 
   group('the cell that opens the line', () {
-    testWidgets('FIND leads the strip and puts nothing on the wire', (
-      tester,
-    ) async {
+    testWidgets('FIND puts nothing on the wire', (tester) async {
       final record = await pumpBar(tester);
-
-      final find_ = find.byKey(const ValueKey('bar-find'));
-      expect(
-        tester.getRect(find_).left,
-        lessThan(tester.getRect(find.byKey(const ValueKey('bar-CTRL'))).left),
-      );
 
       await tapCell(tester, 'find');
 

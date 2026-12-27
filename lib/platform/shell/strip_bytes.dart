@@ -19,7 +19,7 @@ Uint8List? stripBytes(int keysym, Set<StickyModifier> sticky) {
   return body == null ? null : _meta(body, sticky);
 }
 
-/// `SHIFT` does nothing here: the soft keyboard has already decided which character it
+/// `SHIFT` only reaches Return: the soft keyboard has already decided which character it
 /// is sending, and there is no second shift to apply to it.
 Uint8List typedBytes(String text, Set<StickyModifier> sticky) =>
     _meta(_characterBody(text, sticky), sticky);
@@ -41,7 +41,9 @@ List<int>? _keyBody(int keysym, Set<StickyModifier> sticky) {
     case Keysyms.enter:
       // Carriage return, not a newline: the pty turns it into whatever the remote's line
       // discipline wants.
-      return [0x0d];
+      return _characterBody('\r', sticky);
+    case Keysyms.lineFeed:
+      return [0x0a];
     case Keysyms.backSpace:
       return [0x7f];
     case Keysyms.end:
@@ -52,6 +54,7 @@ List<int>? _keyBody(int keysym, Set<StickyModifier> sticky) {
 }
 
 List<int> _characterBody(String text, Set<StickyModifier> sticky) {
+  if (text == '\r' && sticky.contains(StickyModifier.shift)) return [0x0a];
   final control = sticky.contains(StickyModifier.ctrl) ? _control(text) : null;
   return control != null ? [control] : utf8.encode(text);
 }
