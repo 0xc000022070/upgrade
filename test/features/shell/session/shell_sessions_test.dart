@@ -22,6 +22,7 @@ import 'package:upgrade/platform/links/host_link_probe.dart';
 import 'package:upgrade/platform/shell/host_system.dart';
 import 'package:upgrade/platform/shell/remote_shell.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
+import 'package:upgrade/platform/shell/view_report.dart';
 import 'package:upgrade/platform/vnc/keysyms.dart';
 import 'package:upgrade/features/shell/shell_terminal.dart';
 import 'package:flterm/flterm.dart';

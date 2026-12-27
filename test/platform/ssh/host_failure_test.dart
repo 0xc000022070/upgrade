@@ -5,7 +5,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upgrade/platform/herdr/herdr_socket.dart';
 import 'package:upgrade/platform/reason_lines.dart';
-import 'package:upgrade/platform/shell/shell_tunnel.dart';
+import 'package:upgrade/platform/shell/shell_failure.dart';
 import 'package:upgrade/platform/ssh/host_failure.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
 import 'package:upgrade/platform/vnc/vnc_failure.dart';

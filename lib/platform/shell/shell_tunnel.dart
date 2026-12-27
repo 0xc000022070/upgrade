@@ -14,10 +14,13 @@ import 'package:upgrade/platform/ssh/ssh_settle.dart';
 import 'package:upgrade/platform/engine_call.dart';
 import 'package:upgrade/platform/shell/daemon_link.dart';
 import 'package:upgrade/platform/shell/engine_channel.dart';
+import 'package:upgrade/platform/shell/linked_shell_connection.dart';
 import 'package:upgrade/platform/shell/liveness_watchdog.dart';
 import 'package:upgrade/platform/shell/mosh_channel.dart';
 import 'package:upgrade/platform/shell/remote_shell.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
+import 'package:upgrade/platform/shell/shell_failure.dart';
+import 'package:upgrade/platform/shell/ssh_shell_connection.dart';
 import 'package:upgrade/platform/shell/udp_path.dart';
 import 'package:upgrade/brand.dart';
 
@@ -474,31 +477,6 @@ Future<void> _reopen(
 void _log(String endpoint, Object message) =>
     debugPrint('$appSlug.shell $endpoint: $message');
 
-/// Null for anything unexpected: a bug in the layer above reads better as itself than as
-/// a reason line.
-HostFailure? shellFailureFor(Object error, [HostKeyRefusal? refusal]) {
-  final failure = translateHostFailure(error, refusal, remap: const {});
-  return failure != null && shellFailureKinds.contains(failure.kind)
-      ? failure
-      : null;
-}
-
-/// The kinds a dial can end in; anything else is dropped to a closed stream and retried.
-const shellFailureKinds = {
-  HostFailureKind.unresolved,
-  HostFailureKind.unreachable,
-  HostFailureKind.offline,
-  HostFailureKind.noRoute,
-  HostFailureKind.timedOut,
-  HostFailureKind.refused,
-  HostFailureKind.handshakeFailed,
-  HostFailureKind.keyRejected,
-  HostFailureKind.shellRefused,
-  HostFailureKind.streamClosed,
-  HostFailureKind.hostKeyUnverified,
-  HostFailureKind.hostKeyChanged,
-};
-
 abstract class _ChannelConnection<E> implements ShellConnection {
   _ChannelConnection(
     this._supervisor, {
@@ -693,14 +671,6 @@ abstract class _ChannelConnection<E> implements ShellConnection {
   }
 }
 
-Future<bool> _sweep(HostChannels channels, String session) async {
-  final swept = await channels.exec(
-    moshServerCleanupCommand(session),
-    timeout: remoteCommandDeadline,
-  );
-  return swept != null && moshSwept(swept.out) != null;
-}
-
 class MoshShellConnection extends _ChannelConnection<Uint8List> {
   MoshShellConnection(
     super._supervisor,
@@ -779,7 +749,7 @@ class MoshShellConnection extends _ChannelConnection<Uint8List> {
   Future<bool> terminateRemote(String session, {UserAction? action}) async {
     if (!shellMark.hasMatch(session)) return false;
     final channels = action == null ? _supervisor : await channelsFor(action);
-    return channels != null && await _sweep(channels, session);
+    return channels != null && await sweepShell(channels, session);
   }
 
   @override
@@ -1077,192 +1047,5 @@ class EngineShellConnection extends _ChannelConnection<EngineEvent> {
     _heard = true;
     _probing = false;
     _liveness.heard();
-  }
-}
-
-class SshShellConnection implements ShellConnection {
-  SshShellConnection(this._supervisor, this._pty) {
-    _reading.add(_pty.stdout.listen(_emit, onError: _onStreamError));
-    _reading.add(_pty.stderr.listen(_emit, onError: _onStreamError));
-    _pty.done.then(
-      (_) => _finish(_pty.exitCode, signal: _pty.exitSignal?.signalName),
-      onError: (Object error) {
-        _onStreamError(error);
-        _finish(null);
-      },
-    );
-  }
-
-  static const stallWindow = Duration(seconds: 5);
-
-  final ConnectionSupervisor _supervisor;
-  final SSHSession _pty;
-  Timer? _stall;
-  @override
-  ShellContinuity get continuity => ShellContinuity.plain;
-
-  @override
-  ShellTransport get transport => ShellTransport.ssh;
-
-  @override
-  Stream<ShellConnectionHealth> get health => const Stream.empty();
-  final _reading = <StreamSubscription<Uint8List>>[];
-  final _exit = Completer<int?>();
-  var _closed = false;
-  var _failed = false;
-  ShellEnded? _ended;
-
-  /// A login shell prints its banner and its prompt the moment the channel opens, which is
-  /// before the store that opened it has had a turn to subscribe, and a prompt that never
-  /// arrives reads as a shell that never started.
-  final _pending = <Uint8List>[];
-
-  late final StreamController<Uint8List> _out =
-      StreamController<Uint8List>.broadcast(
-        onListen: () {
-          _supervisor.claim();
-          scheduleMicrotask(_drain);
-        },
-      );
-
-  @override
-  Stream<Uint8List> get output => _out.stream;
-
-  @override
-  Stream<Uint8List> get snapshots => const Stream.empty();
-
-  @override
-  Stream<String> get foregroundProcesses => const Stream.empty();
-
-  @override
-  Future<int?> get exitCode => _exit.future;
-
-  @override
-  ShellEnded? get ended => _ended;
-
-  /// A half-open link swallows writes until its keepalive gives up, minutes later; a
-  /// write nothing answers asks sooner. One watchdog at a time, so typing costs no timers.
-  @override
-  void write(Uint8List bytes) {
-    _pty.write(bytes);
-    if (_closed || _exit.isCompleted || _stall != null) return;
-    _stall = Timer(stallWindow, () {
-      _stall = null;
-      if (!_closed && !_exit.isCompleted) unawaited(_supervisor.check());
-    });
-  }
-
-  @override
-  void resize(int columns, int rows, {int widthPx = 0, int heightPx = 0}) =>
-      _pty.resizeTerminal(columns, rows);
-
-  @override
-  HostChannels get channels => _supervisor.channels;
-
-  /// The terminal is a channel on the host, so the host going is the terminal ending.
-  @override
-  Stream<ControlLink> get controlLink => const Stream.empty();
-
-  /// Never dials: a fresh host would not carry this tab's pty.
-  @override
-  Future<HostChannels?> channelsFor(UserAction action) async {
-    if (_exit.isCompleted) return null;
-    final live = await _supervisor.answers();
-    return !live || _exit.isCompleted ? null : _supervisor.channels;
-  }
-
-  @override
-  Future<bool> terminateRemote(String session, {UserAction? action}) async =>
-      shellMark.hasMatch(session) && await _sweep(_supervisor, session);
-
-  /// Nothing to carry: a link the old network took fails its check and ends, which ends
-  /// the pty as a lost stream, and the tab's schedule dials again.
-  @override
-  Future<void> rehome({NetworkChanged? network}) async {
-    if (_closed || _exit.isCompleted) return;
-    await _supervisor.check();
-  }
-
-  @override
-  Future<void> suspend(AppSuspended reason) async {}
-
-  @override
-  Future<void> resume(AppResumed reason) async {}
-
-  @override
-  bool accepts(DropReason reason) => _supervisor.accepts(reason);
-
-  @override
-  Future<void> close(DropReason reason) async {
-    if (_closed || !_supervisor.accepts(reason)) return;
-    final dropped = _supervisor.drop(reason);
-    await _shut();
-    await dropped;
-  }
-
-  @override
-  Future<bool> discard() async {
-    if (_closed || _supervisor.claimed) return false;
-    final dropped = _supervisor.discard();
-    await _shut();
-    return dropped;
-  }
-
-  Future<void> _shut() async {
-    _closed = true;
-    _stall?.cancel();
-    _stall = null;
-    for (final subscription in _reading) {
-      await subscription.cancel();
-    }
-    // close() only sends EOF, which a pty shell ignores; destroy sends CHANNEL_CLOSE.
-    _pty.channel.destroy();
-    _finish(null);
-    await _out.close();
-  }
-
-  /// Everything queues, so a chunk that arrives in the same turn as the first listener
-  /// still lands behind the ones that came before it.
-  void _emit(Uint8List bytes) {
-    _stall?.cancel();
-    _stall = null;
-    _pending.add(bytes);
-    _drain();
-  }
-
-  void _drain() {
-    if (_out.isClosed || !_out.hasListener) return;
-    for (final bytes in _pending) {
-      _out.add(bytes);
-    }
-    _pending.clear();
-  }
-
-  void _onStreamError(Object error) {
-    if (!_closed) _ended ??= _supervisor.terminalEnded();
-    if (_failed || _out.isClosed) return;
-    _failed = true;
-    _out.addError(
-      shellFailureFor(error) ??
-          HostFailure(HostFailureKind.streamClosed, detail: '$error'),
-    );
-  }
-
-  /// dartssh2 ends every channel of a link that died cleanly and with no exit status, so
-  /// an end with neither a code nor a [signal] that this side did not ask for is the
-  /// link, not the shell.
-  void _finish(int? code, {String? signal}) {
-    _stall?.cancel();
-    _stall = null;
-    if (!_closed && code == null && signal == null && !_exit.isCompleted) {
-      _onStreamError(
-        const HostFailure(
-          HostFailureKind.streamClosed,
-          detail: 'the link to the host ended',
-        ),
-      );
-    }
-    if (!_closed) _ended ??= _supervisor.terminalEnded();
-    if (!_exit.isCompleted) _exit.complete(code);
   }
 }

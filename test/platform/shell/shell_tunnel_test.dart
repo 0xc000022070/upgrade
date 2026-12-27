@@ -15,7 +15,9 @@ import 'package:upgrade/platform/shell/engine_channel.dart';
 import 'package:upgrade/platform/shell/mosh_channel.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
 import 'package:upgrade/platform/shell/remote_shell.dart';
+import 'package:upgrade/platform/shell/linked_shell_connection.dart';
 import 'package:upgrade/platform/shell/shell_tunnel.dart';
+import 'package:upgrade/platform/shell/ssh_shell_connection.dart';
 import 'package:upgrade/platform/shell/udp_path.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
 import 'package:upgrade/platform/ssh/host_links.dart';
@@ -3525,7 +3527,7 @@ void plainTabTests() {
     final silent = hosts.single..answers = false;
 
     sessions.send(tab, _keys('ls\r'));
-    await tester.pump(SshShellConnection.stallWindow);
+    await tester.pump(LinkedShellConnection.stallWindow);
     expect(silent.checks, 1);
     expect(tab.state, isA<ShellLive>());
 
@@ -3549,7 +3551,7 @@ void plainTabTests() {
       sessions.send(tab, _keys(key));
       await tester.pump(const Duration(milliseconds: 200));
     }
-    await tester.pump(SshShellConnection.stallWindow);
+    await tester.pump(LinkedShellConnection.stallWindow);
 
     expect(hosts.single.checks, 1);
     expect(tab.state, isA<ShellLive>());

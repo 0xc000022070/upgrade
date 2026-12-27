@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:upgrade/platform/ssh/host_failure.dart';
-import 'package:upgrade/platform/shell/shell_tunnel.dart';
+import 'package:upgrade/platform/shell/shell_failure.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/host_failure_matchers.dart';

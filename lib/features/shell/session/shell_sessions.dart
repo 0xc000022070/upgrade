@@ -28,10 +28,12 @@ import 'package:upgrade/platform/shell/host_queries.dart';
 import 'package:upgrade/platform/shell/host_system.dart';
 import 'package:upgrade/platform/shell/remote_shell.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
+import 'package:upgrade/platform/shell/shell_failure.dart';
 import 'package:upgrade/platform/shell/shell_launch.dart';
 import 'package:upgrade/platform/shell/shell_tunnel.dart';
 import 'package:upgrade/platform/shell/strip_bytes.dart';
 import 'package:upgrade/platform/shell/udp_path.dart';
+import 'package:upgrade/platform/shell/view_report.dart';
 import 'package:upgrade/platform/vnc/keysyms.dart';
 import 'package:upgrade/features/shell/session/host_copy.dart';
 import 'package:upgrade/features/shell/session/private_osc.dart';
@@ -176,14 +178,6 @@ const shellReconnectMarker = '\r\n\x1b[2m-- reconnected --\x1b[0m\r\n';
 /// encoding it reports in, and bracketed paste.
 const shellModeReset =
     '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l';
-
-bool isViewReport(Uint8List bytes) {
-  if (bytes.length < 3 || bytes[0] != 0x1b || bytes[1] != 0x5b) return false;
-  final last = bytes.last;
-  if (bytes.length == 3) return last == 0x49 || last == 0x4f;
-  if (bytes[2] == 0x4d) return bytes.length == 6;
-  return last == 0x4d || (bytes[2] == 0x3c && last == 0x6d);
-}
 
 const shellReattachMarker = '\r\n\x1b[2m-- reattached --\x1b[0m\r\n';
 const shellRestoreMarker = '\r\n\x1b[2m-- session restored --\x1b[0m\r\n';
