@@ -21,6 +21,7 @@ const shellFailureKinds = {
   HostFailureKind.handshakeFailed,
   HostFailureKind.keyRejected,
   HostFailureKind.shellRefused,
+  HostFailureKind.rexUnavailable,
   HostFailureKind.streamClosed,
   HostFailureKind.hostKeyUnverified,
   HostFailureKind.hostKeyChanged,

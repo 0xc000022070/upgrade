@@ -21,7 +21,9 @@ import 'package:upgrade/platform/herdr/herdr_client.dart';
 import 'package:upgrade/platform/links/host_link_probe.dart';
 import 'package:upgrade/platform/shell/host_system.dart';
 import 'package:upgrade/platform/shell/remote_shell.dart';
+import 'package:upgrade/platform/rex/rex_target.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
+import 'package:upgrade/platform/shell/shell_launch.dart';
 import 'package:upgrade/platform/shell/view_report.dart';
 import 'package:upgrade/platform/vnc/keysyms.dart';
 import 'package:upgrade/features/shell/shell_terminal.dart';
@@ -1498,6 +1500,34 @@ void main() {
     transport.opened.last.emitSnapshot(second);
     await tester.pump();
     await _restored(tester, session);
+    expect(_text(session.terminal), isNot(contains('-- reconnected --')));
+
+    await sessions.close(intent: testIntent(), _pine.id, session);
+  });
+
+  testWidgets('a rex tab dials its target, answers no query and comes back '
+      'unmarked', (tester) async {
+    final transport = FakeShellTransport()..transport = ShellTransport.rex;
+    final sessions = fakeShellSessions(transport);
+    final target = RexNamed('phone');
+    final session = sessions.open(
+      intent: testIntent(),
+      _pine,
+      launch: RexLaunch(target),
+    )!;
+    await _pumpDial(tester);
+    expect(transport.rexTargets, [target]);
+
+    final connection = transport.opened.single;
+    connection.emit('\x1b[c\x1b[6n');
+    await tester.pump();
+    expect(connection.writes, isEmpty);
+
+    connection.drop();
+    await tester.pump();
+    await tester.pump(shellReconnectDelays.first);
+    await _pumpDial(tester);
+    expect(transport.rexTargets, [target, target]);
     expect(_text(session.terminal), isNot(contains('-- reconnected --')));
 
     await sessions.close(intent: testIntent(), _pine.id, session);

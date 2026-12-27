@@ -25,8 +25,10 @@ const noLaunchTools = LaunchScanFound(
     herdrSessions: [],
     workspaces: [],
     tmux: [],
+    rex: [],
     hasHerdr: false,
     hasTmux: false,
+    hasRex: false,
   ),
 );
 

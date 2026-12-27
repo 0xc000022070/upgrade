@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:upgrade/platform/rex/rex_target.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
 import 'package:upgrade/platform/ssh/connection_supervisor.dart';
 
@@ -92,7 +93,20 @@ abstract interface class ShellConnection {
 
 enum ShellContinuity { plain, resumed }
 
-enum ShellTransport { ssh, mosh, engine }
+enum ShellTransport {
+  ssh,
+  mosh,
+  engine,
+  rex;
+
+  /// The far end keeps the terminal and opens with its whole screen, so there is nothing
+  /// to reset or mark on the phone's old one.
+  bool get repaints => this == engine || this == rex;
+
+  /// The far end answers what programs ask of the terminal. A second answer from the phone
+  /// would reach the program as typed text.
+  bool get answersQueries => this == rex;
+}
 
 enum ShellConnectionHealth { connected, reconnecting, disconnected }
 
@@ -106,6 +120,7 @@ typedef ShellOpener = Future<ShellConnection> Function({
   required int rows,
   String? command,
   String? tabSession,
+  RexTarget? rex,
   required HostKeyVerifier verifier,
   void Function(Reconnect retry)? failed,
   bool alone,

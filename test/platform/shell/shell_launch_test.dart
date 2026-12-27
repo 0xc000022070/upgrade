@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:upgrade/platform/shell/shell_launch.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:upgrade/platform/rex/rex_target.dart';
+
+import '../../support/fake_rex.dart';
 
 void main() {
   test('a tag parses back to the launch that wrote it', () {
@@ -12,6 +15,10 @@ void main() {
     expect(other.tag, 'tmux:drop@/tmp/tmux-1000/default');
     expect(ShellLaunch.parse(other.tag), other);
     expect(ShellLaunch.parse('tmux:drop'), isNot(other));
+    final terminal = RexLaunch(RexBlock(rexSession, rexBlock));
+    expect(terminal.tag, 'rex:$rexSession/$rexBlock');
+    expect(ShellLaunch.parse(terminal.tag), terminal);
+    expect(ShellLaunch.parse('rex:phone'), RexLaunch(RexNamed('phone')));
   });
 
   test('a tag with a name that does not fit is no launch', () {
@@ -20,6 +27,8 @@ void main() {
     expect(ShellLaunch.parse("herdr:x'y"), isNull);
     expect(ShellLaunch.parse('screen:0'), isNull);
     expect(ShellLaunch.parse('tmux'), isNull);
+    expect(ShellLaunch.parse('rex:a b'), isNull);
+    expect(ShellLaunch.parse('rex:$rexSession/block:1'), isNull);
     expect(ShellLaunch.parse("tmux:0@/tmp/x'y"), isNull);
     expect(ShellLaunch.parse('tmux:0@tmp/tmux-1000/default'), isNull);
     expect(() => TmuxLaunch('a b'), throwsArgumentError);
@@ -66,8 +75,10 @@ void main() {
         TmuxSessionEntry(name: '0', windows: 1, attached: 1),
         TmuxSessionEntry(name: '1', windows: 1, attached: 0),
       ],
+      rex: [],
       hasHerdr: false,
       hasTmux: true,
+      hasRex: false,
     );
     expect(targets.nextTmuxName, '2');
   });

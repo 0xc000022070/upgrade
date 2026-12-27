@@ -352,8 +352,10 @@ void main() {
                       socket: '/tmp/tmux-1000/default',
                     ),
                   ],
+                  rex: [],
                   hasHerdr: true,
                   hasTmux: true,
+                  hasRex: false,
                 ),
               ),
             ),
@@ -393,7 +395,7 @@ void main() {
     await unmount(tester);
   });
 
-  testWidgets('a host with neither tool still opens a login shell', (
+  testWidgets('a host with no multiplexer still opens a login shell', (
     tester,
   ) async {
     final transport = FakeShellTransport();
@@ -408,9 +410,11 @@ void main() {
 
     expect(find.text('HERDR'), findsOneWidget);
     expect(find.text('TMUX'), findsOneWidget);
-    expect(find.text('not on this host'), findsNWidgets(2));
+    expect(find.text('REX'), findsOneWidget);
+    expect(find.text('not on this host'), findsNWidgets(3));
     await tester.tap(find.byKey(const ValueKey('launch-herdr-absent')));
     await tester.tap(find.byKey(const ValueKey('launch-tmux-absent')));
+    await tester.tap(find.byKey(const ValueKey('launch-rex-absent')));
     await ready(tester);
     expect(find.text('LOGIN SHELL'), findsOneWidget);
     expect(find.byKey(const ValueKey('launch-herdr-default')), findsNothing);

@@ -453,7 +453,7 @@ class ShellSession extends ChangeNotifier {
     final columns = _columns;
     final rows = _rows;
     final link = connection;
-    if (link == null || link.transport != ShellTransport.engine) return;
+    if (link == null || !link.transport.repaints) return;
     if (columns != null && rows != null) {
       link.resize(
         columns,
@@ -1367,7 +1367,10 @@ class ShellSessions extends ChangeNotifier {
     final terminal = session.terminal;
     terminal.onOutput = (bytes) {
       if (session._feeding || isViewReport(bytes)) {
-        session.connection?.write(bytes);
+        final link = session.connection;
+        final answered =
+            session._feeding && (link?.transport.answersQueries ?? false);
+        if (!answered) link?.write(bytes);
         return;
       }
       // Everything the user puts in comes through here: the IME's characters, the
@@ -1620,6 +1623,10 @@ class ShellSessions extends ChangeNotifier {
         rows: rows,
         command: shellMarked(session.mark, command: session.command),
         tabSession: session.tab,
+        rex: switch (session.launch) {
+          RexLaunch(:final target) => target,
+          _ => null,
+        },
         alone: session.ownConnection,
         verifier: verifierFor(
           host,
@@ -1708,8 +1715,8 @@ class ShellSessions extends ChangeNotifier {
       // A pane is the one thing that survives the link, so the program that set the
       // modes is still there and they are still true. Anything else comes back as a
       // new shell that never asked for them.
-      final engine = connection.transport == ShellTransport.engine;
-      if ((reconnected || restored) && session.pane == null && !engine) {
+      final repaints = connection.transport.repaints;
+      if ((reconnected || restored) && session.pane == null && !repaints) {
         session._write(shellModeReset);
         // Leaving the alternate screen restores a cursor that was only saved on the
         // way in, so it is left alone unless the terminal is on it.
@@ -1719,8 +1726,11 @@ class ShellSessions extends ChangeNotifier {
       }
       final seamless =
           connection is EngineShellConnection && connection.seamless;
-      session._heldMarker = engine && !seamless ? marker : null;
-      if (marker != null && !engine) session._write(marker);
+      session._heldMarker =
+          connection.transport == ShellTransport.engine && !seamless
+          ? marker
+          : null;
+      if (marker != null && !repaints) session._write(marker);
       final moshPane =
           connection.transport == ShellTransport.mosh && session.pane != null;
       // A Mosh attach repaints the current screen without replaying the TUI's

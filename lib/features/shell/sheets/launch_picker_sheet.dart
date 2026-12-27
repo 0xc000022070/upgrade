@@ -17,6 +17,7 @@ import 'package:upgrade/design/icons/upgrade_icon.dart';
 import 'package:upgrade/design/icons/upgrade_icons.dart';
 import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/design/tokens.dart';
+import 'package:upgrade/platform/rex/rex_target.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
 import 'package:upgrade/platform/shell/shell_launch.dart';
@@ -32,6 +33,7 @@ typedef LaunchPicked = void Function(
 
 const tmuxLogo = 'assets/icons/launch-tmux.svg';
 const herdrLogo = 'assets/icons/launch-herdr.svg';
+const rexLogo = 'assets/icons/launch-rex.svg';
 
 const _logo = 18.0;
 
@@ -260,6 +262,8 @@ class _LaunchPickerBodyState extends ConsumerState<_LaunchPickerBody> {
         ..._herdr(targets),
         _Section(logo: tmuxLogo, label: 'TMUX'),
         ..._tmux(targets),
+        _Section(logo: rexLogo, label: 'REX'),
+        ..._rex(targets),
       ],
     };
   }
@@ -336,44 +340,85 @@ class _LaunchPickerBodyState extends ConsumerState<_LaunchPickerBody> {
 
   List<Widget> _tmux(LaunchTargets targets) {
     if (!targets.hasTmux) return [_absent('tmux', tmuxLogo)];
-    final next = targets.nextTmuxName;
     return [
       ListRowGroup(
         children: [
           for (final session in targets.tmux)
-            ListRow(
-              key: ValueKey('launch-${session.launch.tag}'),
-              leading: const LaunchLogo(tmuxLogo),
-              leadingWidth: _logo,
+            _runningSession(
+              tmuxLogo,
+              id: session.launch.tag,
               title: session.name,
-              literalTitle: true,
-              subtitle: [
+              place: [
                 '${session.windows} window${session.windows == 1 ? '' : 's'}',
                 ?session.socketDir,
               ].join(' · '),
               value: session.attached > 0 ? 'ATTACHED' : null,
-              onTap: UserIntent.onGesture(
-                (intent) => _pick(intent, session.launch),
+              launch: session.launch,
+            ),
+          _newSession('tmux', targets.nextTmuxName, TmuxLaunch.new),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _rex(LaunchTargets targets) {
+    if (!targets.hasRex) return [_absent('rex', rexLogo)];
+    return [
+      ListRowGroup(
+        children: [
+          for (final session in targets.rex)
+            for (final terminal in session.terminals)
+              _runningSession(
+                rexLogo,
+                id: terminal.target.block,
+                title: session.label,
+                place: terminal.place,
+                launch: RexLaunch(terminal.target),
               ),
-            ),
-          ListRow(
-            key: const ValueKey('launch-tmux-new'),
-            leading: UpgradeIcon(
-              UpgradeIcons.add,
-              size: _logo,
-              color: context.tokens.textSecondary,
-            ),
-            leadingWidth: _logo,
-            title: 'NEW SESSION',
-            subtitle: 'tmux $next',
-            onTap: UserIntent.onGesture(
-              (intent) => _pick(intent, TmuxLaunch(next)),
-            ),
+          _newSession(
+            'rex',
+            targets.nextRexName,
+            (name) => RexLaunch(RexNamed(name)),
           ),
         ],
       ),
     ];
   }
+
+  Widget _runningSession(
+    String logo, {
+    required String id,
+    required String title,
+    required String place,
+    required ShellLaunch launch,
+    String? value,
+  }) => ListRow(
+    key: ValueKey('launch-$id'),
+    leading: LaunchLogo(logo),
+    leadingWidth: _logo,
+    title: title,
+    literalTitle: true,
+    subtitle: place,
+    value: value,
+    onTap: UserIntent.onGesture((intent) => _pick(intent, launch)),
+  );
+
+  Widget _newSession(
+    String tool,
+    String name,
+    ShellLaunch Function(String name) launch,
+  ) => ListRow(
+    key: ValueKey('launch-$tool-new'),
+    leading: UpgradeIcon(
+      UpgradeIcons.add,
+      size: _logo,
+      color: context.tokens.textSecondary,
+    ),
+    leadingWidth: _logo,
+    title: 'NEW SESSION',
+    subtitle: '$tool $name',
+    onTap: UserIntent.onGesture((intent) => _pick(intent, launch(name))),
+  );
 }
 
 class _Section extends StatelessWidget {

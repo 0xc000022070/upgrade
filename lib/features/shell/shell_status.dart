@@ -53,7 +53,7 @@ class ShellStateDot extends StatelessWidget {
   );
 }
 
-/// The state dot, or for a tab opened on tmux or herdr that program's logo drawn in the
+/// The state dot, or for a tab opened on tmux, herdr or rex that program's logo drawn in the
 /// dot's colour. A pane attached from the agents panel is a herdr tab too.
 class ShellStateMark extends StatelessWidget {
   const ShellStateMark({super.key, required this.session});
@@ -65,6 +65,7 @@ class ShellStateMark extends StatelessWidget {
     final logo = switch (session.launch) {
       TmuxLaunch() => tmuxLogo,
       HerdrLaunch() => herdrLogo,
+      RexLaunch() => rexLogo,
       null when session.pane != null => herdrLogo,
       null => null,
     };

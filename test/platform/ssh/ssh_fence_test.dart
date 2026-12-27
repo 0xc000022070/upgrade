@@ -1522,6 +1522,22 @@ PlatformSignal? signal(NetworkChanged change) => change.signal;
     }, reason: 'a close ends every link in the pool; $_seam');
   });
 
+  test('only the shell tunnel streams to a host\'s unix socket by its tab', () {
+    expect(
+      _members(_declared(_sshUri, 'ConnectionSupervisor', {'forwardUnix'})),
+      {'lib/platform/shell/shell_tunnel.dart': 1},
+      reason: 'the channel carries whatever that socket serves; $_seam',
+    );
+    expect(
+      _members(
+        _declared(_hostLinksUri, 'HostLease', {'forwardUnix'}),
+        except: _hostLinks,
+      ),
+      {_supervisor: 1},
+      reason: 'a tab reaches its lease through the supervisor; $_seam',
+    );
+  });
+
   test('only the named borrowers reach a lease\'s raw client', () {
     expect(
       _reads(_hostLinksUri, 'HostLease', 'client', except: _hostLinks),

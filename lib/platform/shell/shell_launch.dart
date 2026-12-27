@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:upgrade/platform/herdr/herdr_client.dart';
+import 'package:upgrade/platform/rex/rex_session.dart';
+import 'package:upgrade/platform/rex/rex_target.dart';
 import 'package:upgrade/platform/shell/remote_shell.dart';
 
 sealed class ShellLaunch {
@@ -16,7 +18,8 @@ sealed class ShellLaunch {
 
   String get tag;
 
-  String get command;
+  /// Null for a launch that is not a command on the host.
+  String? get command;
 
   static ShellLaunch? parse(String? tag) {
     if (tag == null) return null;
@@ -26,6 +29,10 @@ sealed class ShellLaunch {
     return switch (tag.substring(0, split)) {
       'tmux' => _tmux(name),
       'herdr' when HerdrCommands.isSessionName(name) => HerdrLaunch(name),
+      'rex' => switch (RexTarget.parse(name)) {
+        final target? => RexLaunch(target),
+        null => null,
+      },
       _ => null,
     };
   }
@@ -101,6 +108,25 @@ final class HerdrLaunch extends ShellLaunch {
   int get hashCode => session.hashCode;
 }
 
+final class RexLaunch extends ShellLaunch {
+  const RexLaunch(this.target);
+
+  final RexTarget target;
+
+  @override
+  String get tag => 'rex:${target.tag}';
+
+  @override
+  String? get command => null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RexLaunch && other.target == target;
+
+  @override
+  int get hashCode => target.hashCode;
+}
+
 class HerdrWorkspaceEntry {
   const HerdrWorkspaceEntry({
     required this.session,
@@ -145,15 +171,19 @@ class LaunchTargets {
     required this.herdrSessions,
     required this.workspaces,
     required this.tmux,
+    required this.rex,
     required this.hasHerdr,
     required this.hasTmux,
+    required this.hasRex,
   });
 
   final List<SessionEntry> herdrSessions;
   final List<HerdrWorkspaceEntry> workspaces;
   final List<TmuxSessionEntry> tmux;
+  final List<RexSession> rex;
   final bool hasHerdr;
   final bool hasTmux;
+  final bool hasRex;
 
   String get nextTmuxName {
     final taken = {for (final entry in tmux) entry.name};
@@ -162,6 +192,19 @@ class LaunchTargets {
       n++;
     }
     return '$n';
+  }
+
+  /// Rex keeps a session after its last terminal closed, so an emptied one is used again.
+  String get nextRexName {
+    final taken = {
+      for (final session in rex)
+        if (session.terminals.isNotEmpty) session.label,
+    };
+    var name = 'phone';
+    for (var n = 2; taken.contains(name); n++) {
+      name = 'phone-$n';
+    }
+    return name;
   }
 }
 
@@ -174,7 +217,7 @@ abstract final class LaunchCommands {
   /// Presence is read off stdout: Tailscale SSH on a Mac reports every exit as 0, so a
   /// missing binary's 127 never reaches the phone.
   static String present() => underSh(
-    'for c in herdr tmux; do command -v "\$c" >/dev/null 2>&1 && echo "\$c"; done; exit 0',
+    'for c in herdr tmux rex; do command -v "\$c" >/dev/null 2>&1 && echo "\$c"; done; exit 0',
   );
 
   static Set<String> parsePresent(String source) =>

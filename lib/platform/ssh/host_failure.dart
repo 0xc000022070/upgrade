@@ -28,6 +28,9 @@ enum HostFailureKind {
   busy(ReasonLine.hostBusy),
   noEngine(ReasonLine.noEngine),
   noHerdr(ReasonLine.noHerdr),
+
+  /// The host answers and its Rex terminal cannot be had: no server, or no such terminal.
+  rexUnavailable(ReasonLine.rexUnavailable),
   protocolMismatch(ReasonLine.protocolMismatch),
 
   /// The `direct-tcpip` channel open was denied. SSH is live, so this is its own line
@@ -80,6 +83,9 @@ class HostFailure implements Exception {
 
   const HostFailure.noHerdr([String? detail])
     : this(HostFailureKind.noHerdr, detail: detail);
+
+  const HostFailure.rexUnavailable([String? detail])
+    : this(HostFailureKind.rexUnavailable, detail: detail);
 
   const HostFailure.authUnsupported([String? detail])
     : this(HostFailureKind.authUnsupported, detail: detail);

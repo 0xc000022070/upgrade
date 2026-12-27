@@ -158,6 +158,11 @@ class HostLease {
     (session) => session.done,
   );
 
+  Future<SSHForwardChannel> forwardUnix(String path) async {
+    if (_released) throw SSHStateError('The lease was let go.');
+    return client.forwardLocalUnix(path);
+  }
+
   /// Runs one keepalive round now, beside the periodic ones, and answers whether the link
   /// lives. With no answer and no other traffic within [HostLinks.answer], the link ends for
   /// every holder. A check already running is joined, never doubled.

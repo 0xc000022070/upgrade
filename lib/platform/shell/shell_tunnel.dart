@@ -12,12 +12,17 @@ import 'package:upgrade/platform/ssh/host_links.dart';
 import 'package:upgrade/platform/ssh/connection_supervisor.dart';
 import 'package:upgrade/platform/ssh/ssh_settle.dart';
 import 'package:upgrade/platform/engine_call.dart';
+import 'package:upgrade/platform/rex/rex_commands.dart';
+import 'package:upgrade/platform/rex/rex_socket.dart';
+import 'package:upgrade/platform/rex/rex_target.dart';
+import 'package:upgrade/platform/rex/rex_terminal.dart';
 import 'package:upgrade/platform/shell/daemon_link.dart';
 import 'package:upgrade/platform/shell/engine_channel.dart';
 import 'package:upgrade/platform/shell/linked_shell_connection.dart';
 import 'package:upgrade/platform/shell/liveness_watchdog.dart';
 import 'package:upgrade/platform/shell/mosh_channel.dart';
 import 'package:upgrade/platform/shell/remote_shell.dart';
+import 'package:upgrade/platform/shell/rex_shell_connection.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
 import 'package:upgrade/platform/shell/shell_failure.dart';
 import 'package:upgrade/platform/shell/ssh_shell_connection.dart';
@@ -67,6 +72,7 @@ class ShellTunnel {
     required int rows,
     String? command,
     String? tabSession,
+    RexTarget? rex,
     required HostKeyVerifier verifier,
     void Function(Reconnect retry)? failed,
     bool alone = false,
@@ -90,6 +96,7 @@ class ShellTunnel {
         rows: rows,
         command: command,
         tabSession: tabSession,
+        rex: rex,
       ),
     ),
     verifier,
@@ -104,7 +111,9 @@ class ShellTunnel {
     required int rows,
     required String? command,
     required String? tabSession,
+    required RexTarget? rex,
   }) async {
+    if (rex != null) return _openRex(supervisor, rex, columns, rows);
     final config = SSHPtyConfig(
       type: terminalType,
       width: columns,
@@ -152,6 +161,50 @@ class ShellTunnel {
       '${command ?? 'shell'} on $terminalType ${columns}x$rows',
     );
     return SshShellConnection(supervisor, pty);
+  }
+
+  Future<RexShellConnection> _openRex(
+    ConnectionSupervisor supervisor,
+    RexTarget target,
+    int columns,
+    int rows,
+  ) async {
+    final server = await supervisor.exec(
+      RexCommands.server(target),
+      timeout: remoteCommandDeadline,
+    );
+    if (server == null) {
+      throw const HostFailure.streamClosed('the host did not answer for rex');
+    }
+    final path = RexCommands.parseSocket(server.out);
+
+    Future<Socket> dial() async {
+      try {
+        return RexTunnelSocket(await supervisor.forwardUnix(path));
+      } on SSHChannelOpenError catch (error) {
+        throw HostFailure.rexUnavailable(
+          'the host would not open the rex socket: ${error.description}',
+        );
+      }
+    }
+
+    Future<RexTerminal> attach(RexTarget target, RexSize size) =>
+        RexTerminal.open(
+          dial: dial,
+          target: target,
+          size: size,
+          within: timeout,
+        );
+
+    final size = (
+      columns: columns,
+      rows: rows,
+      cellWidthPx: 0,
+      cellHeightPx: 0,
+    );
+    final terminal = await attach(target, size);
+    _log(supervisor.endpoint, 'rex ${terminal.target.tag} ${columns}x$rows');
+    return RexShellConnection(supervisor, terminal, size: size, attach: attach);
   }
 
   Future<EngineShellConnection?> _openEngine({

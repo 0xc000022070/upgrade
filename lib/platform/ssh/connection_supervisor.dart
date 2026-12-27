@@ -14,7 +14,8 @@
 ///   ends (tested: host_links).
 /// - [ConnectionSupervisor] is one tab's claim on its host. Only the shell tunnel holds
 ///   one, from [SshConnector.establish] (fence), and takes its raw pty [SSHSession] from
-///   [ConnectionSupervisor.pty]. Other code runs commands through a [HostChannels] view,
+///   [ConnectionSupervisor.pty], or a stream to a terminal server's unix socket from
+///   [ConnectionSupervisor.forwardUnix] (fence). Other code runs commands through a [HostChannels] view,
 ///   which answers null while no host is held and never dials.
 /// - [HostLinks.claim], [HostLinks.renounce], [HostLinks.sleep], [HostLinks.wake],
 ///   [HostLinks.recheckAll], [HostLinks.close], [HostUse.tab], [HostUse.ownTab] and
@@ -68,7 +69,7 @@
 ///   for it, which is not a failure or a revive step. A [UserAction] waits at most
 ///   [SshConnector.timeout], other reasons as long as it takes.
 /// - Past the sleep grace, only a live plain-SSH terminal's control link stays, and only a
-///   use with [HostUse.wakes] may lease beside it. Mosh and engine tabs let go of theirs
+///   use with [HostUse.wakes] may lease beside it. Mosh, engine and rex tabs let go of theirs
 ///   with [AppSuspended].
 ///
 /// Tokens prove a person or the platform caused an action:
@@ -396,14 +397,20 @@ final class ConnectionSupervisor implements HostChannels {
   Future<bool> answers() async => await _held?.lease.answers() ?? true;
 
   Future<SSHSession> pty(String? command, SSHPtyConfig config) async {
-    final lease = _held?.lease;
-    // The error dartssh2 throws for a closed client, so the tab treats it as a lost stream.
-    if (lease == null) throw SSHStateError('No SSH host is held.');
+    final lease = _terminalLease;
     // An exec request, unlike a shell request, lets a detach end the channel as `exit` does.
     return command == null
         ? lease.shell(config)
         : lease.execute(command, pty: config);
   }
+
+  /// A stream to a unix socket on the held host.
+  Future<SSHForwardChannel> forwardUnix(String path) async =>
+      _terminalLease.forwardUnix(path);
+
+  // The error dartssh2 throws for a closed client, so the tab treats it as a lost stream.
+  HostLease get _terminalLease =>
+      _held?.lease ?? (throw SSHStateError('No SSH host is held.'));
 
   Future<HostChannels?> _redial(ReopenReason reason, _Dial dial) async {
     final HostLease lease;

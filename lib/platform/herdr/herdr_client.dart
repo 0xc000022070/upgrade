@@ -18,6 +18,7 @@ import 'package:upgrade/platform/ssh/host_files.dart';
 import 'package:upgrade/platform/ssh/host_keys.dart';
 import 'package:upgrade/platform/ssh/host_links.dart';
 import 'package:upgrade/platform/engine_call.dart';
+import 'package:upgrade/platform/rex/rex_commands.dart';
 import 'package:upgrade/platform/shell/daemon_link.dart';
 import 'package:upgrade/platform/shell/remote_shell.dart';
 import 'package:upgrade/platform/shell/shell_launch.dart';
@@ -779,6 +780,7 @@ class HerdrSession {
     );
     final hasHerdr = present.contains('herdr');
     final hasTmux = present.contains('tmux');
+    final hasRex = present.contains('rex');
     var sessions = const <SessionEntry>[];
     if (hasHerdr) {
       final roster = await guardHost(() => _run(HerdrCommands.sessions()));
@@ -809,6 +811,9 @@ class HerdrSession {
     final tmux = hasTmux
         ? await guardHost(() => _run(LaunchCommands.tmuxSessions()))
         : null;
+    final rex = hasRex
+        ? await guardHost(() => _run(RexCommands.sessions()))
+        : null;
     return LaunchTargets(
       herdrSessions: sessions,
       workspaces: workspaces,
@@ -817,8 +822,14 @@ class HerdrSession {
               utf8.decode(tmux.stdout, allowMalformed: true),
             )
           : const [],
+      rex: rex != null && rex.exitCode == 0
+          ? RexCommands.parseSessions(
+              utf8.decode(rex.stdout, allowMalformed: true),
+            )
+          : const [],
       hasHerdr: hasHerdr,
       hasTmux: hasTmux,
+      hasRex: hasRex,
     );
   }
 

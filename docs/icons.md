@@ -143,9 +143,10 @@ The vendor marks below and the tmux mark under Launch targets are the only place
 
 ## Launch targets
 
-The launch picker names what a new pane starts in. tmux is the vendor's own mark, solid, under the same exception as the host systems. herdr was drawn for Upgrade as a solid trace, and is the one solid glyph the family owns.
+The launch picker names what a new pane starts in. tmux is the vendor's own mark, solid, under the same exception as the host systems. herdr and rex were drawn for Upgrade as solid shapes, and are the only solid glyphs the family owns.
 
 | Name | Meaning | Node class | Modifier | Min size |
 |---|---|---|---|---:|
 | launch-tmux | Start or join a tmux session: the tmux window with its split and status bar, solid | None | Vendor mark | 16 px |
 | launch-herdr | Start or join a herdr session: the herdr mark, solid | None | Upgrade-owned trace | 16 px |
+| launch-rex | Start or join a rex session: a tyrannosaur's head in blocks, solid | None | Upgrade-owned drawing | 16 px |

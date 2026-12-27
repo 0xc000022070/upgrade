@@ -13,6 +13,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upgrade/application/providers.dart';
 
+import 'package:upgrade/platform/rex/rex_session.dart';
+import 'package:upgrade/platform/rex/rex_target.dart';
+
+import '../../../support/fake_rex.dart';
 import '../../../support/fake_shell.dart';
 import '../../../support/reasons.dart';
 import '../../../support/shell_route.dart';
@@ -31,8 +35,10 @@ const _targets = LaunchTargets(
   ],
   workspaces: [],
   tmux: [TmuxSessionEntry(name: '0', windows: 1, attached: 0)],
+  rex: [],
   hasHerdr: true,
   hasTmux: true,
+  hasRex: false,
 );
 
 Future<LaunchTargets> _fetch({
@@ -208,4 +214,44 @@ void main() {
 
     await unmount(tester);
   });
+
+  testWidgets(
+    'the picker opens a running rex terminal or a session of its own',
+    (tester) async {
+      final transport = FakeShellTransport();
+      final sessions = fakeShellSessions(transport);
+      final targets = LaunchTargets(
+        herdrSessions: const [],
+        workspaces: const [],
+        tmux: const [],
+        rex: [RexSession.parse(rexView())!],
+        hasHerdr: false,
+        hasTmux: false,
+        hasRex: true,
+      );
+      await tester.pumpWidget(
+        await _app(
+          sessions,
+          pine,
+          fetch: ({
+            required address,
+            required port,
+            required user,
+            required privateKey,
+            required verifier,
+          }) async => targets,
+        ),
+      );
+
+      await tester.tap(find.text('OPEN'));
+      await ready(tester);
+      expect(find.text('work'), findsOneWidget);
+      expect(find.text('rex phone'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('launch-$rexBlock')));
+      await ready(tester);
+      expect(transport.rexTargets.single, RexBlock(rexSession, rexBlock));
+
+      await unmount(tester);
+    },
+  );
 }

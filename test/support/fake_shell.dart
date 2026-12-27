@@ -12,6 +12,7 @@ import 'package:upgrade/data/repositories/host_repository.dart' show Host;
 import 'package:upgrade/features/shell/session/shell_sessions.dart';
 import 'package:dartssh2/dartssh2.dart' show SSHChannelRequestError;
 import 'package:upgrade/platform/links/host_link_probe.dart';
+import 'package:upgrade/platform/rex/rex_target.dart';
 import 'package:upgrade/platform/shell/shell_connection.dart';
 import 'package:upgrade/platform/ssh/host_files.dart'
     show FileBody, PutProgress, collectBytes, putFile, putLanded;
@@ -292,6 +293,7 @@ class FakeShellTransport {
   final reasons = <OpenReason>[];
   final ports = <int>[];
   final tabSessions = <String?>[];
+  final rexTargets = <RexTarget?>[];
   final alone = <bool>[];
 
   ShellTransport transport = ShellTransport.ssh;
@@ -319,6 +321,7 @@ class FakeShellTransport {
     required int rows,
     String? command,
     String? tabSession,
+    RexTarget? rex,
     void Function(Reconnect retry)? failed,
     bool alone = false,
   }) async {
@@ -329,6 +332,7 @@ class FakeShellTransport {
     verifiers.add(verifier);
     commands.add(command);
     tabSessions.add(tabSession);
+    rexTargets.add(rex);
     if (stall) {
       final pending = Completer<ShellConnection>();
       _stalled.add(pending);

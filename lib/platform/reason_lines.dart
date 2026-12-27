@@ -26,6 +26,7 @@ enum ReasonLine {
   protocolMismatch('protocol mismatch'),
   noEngine('no engine'),
   noHerdr('no herdr'),
+  rexUnavailable('rex unavailable'),
 
   tunnelRefused('tunnel refused'),
   authUnsupported('auth unsupported'),
