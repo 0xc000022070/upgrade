@@ -21,26 +21,19 @@ const FOREGROUND_ACTIVE: Duration = Duration::from_millis(250);
 
 struct ForegroundSchedule {
     due: Instant,
-    sampled: Option<Instant>,
 }
 
 impl ForegroundSchedule {
     fn new(now: Instant) -> Self {
-        Self {
-            due: now,
-            sampled: None,
-        }
+        Self { due: now }
     }
 
+    /// Never at once: listing processes holds up the echo of the key that asked.
     fn activity(&mut self, now: Instant) {
-        let next = self
-            .sampled
-            .map_or(now, |at| (at + FOREGROUND_ACTIVE).max(now));
-        self.due = self.due.min(next);
+        self.due = self.due.min(now + FOREGROUND_ACTIVE);
     }
 
     fn sampled(&mut self, now: Instant) {
-        self.sampled = Some(now);
         self.due = now + FOREGROUND_IDLE;
     }
 }
@@ -421,21 +414,18 @@ mod tests {
         schedule.sampled(now);
         assert_eq!(schedule.due, now + Duration::from_secs(2));
         schedule.activity(now + Duration::from_millis(50));
-        assert_eq!(schedule.due, now + Duration::from_millis(250));
+        assert_eq!(schedule.due, now + Duration::from_millis(300));
         schedule.activity(now + Duration::from_millis(100));
         schedule.activity(now + Duration::from_millis(200));
-        assert_eq!(schedule.due, now + Duration::from_millis(250));
-        schedule.sampled(now + Duration::from_millis(250));
-        schedule.activity(now + Duration::from_millis(260));
-        assert_eq!(schedule.due, now + Duration::from_millis(500));
+        assert_eq!(schedule.due, now + Duration::from_millis(300));
     }
 
     #[test]
-    fn activity_after_a_quiet_period_is_checked_immediately() {
+    fn a_key_after_a_quiet_period_is_echoed_before_the_check() {
         let now = Instant::now();
         let mut schedule = ForegroundSchedule::new(now);
         schedule.sampled(now);
         schedule.activity(now + Duration::from_secs(1));
-        assert_eq!(schedule.due, now + Duration::from_secs(1));
+        assert_eq!(schedule.due, now + Duration::from_millis(1250));
     }
 }
