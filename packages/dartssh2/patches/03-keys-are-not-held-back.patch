@@ -1,0 +1,18 @@
+# keys are not held back by Nagle
+#
+# Against dartssh2 4.1.0. Regenerate with `just pub dartssh2 generate`.
+
+diff --git a/lib/src/socket/ssh_socket_io.dart b/lib/src/socket/ssh_socket_io.dart
+index 7815054..7171907 100644
+--- a/lib/src/socket/ssh_socket_io.dart
++++ b/lib/src/socket/ssh_socket_io.dart
+@@ -10,6 +10,9 @@ Future<SSHSocket> connectNativeSocket(
+   Duration? timeout,
+ }) async {
+   final socket = await Socket.connect(host, port, timeout: timeout);
++  // A key is one small packet, and with Nagle on the one after it waits for the
++  // server's delayed ack.
++  socket.setOption(SocketOption.tcpNoDelay, true);
+   return _SSHNativeSocket._(socket);
+ }
+ 
