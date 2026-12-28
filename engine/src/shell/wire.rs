@@ -13,6 +13,7 @@ pub const NO_TIMESTAMP: u16 = 0xffff;
 
 pub const CLIENT_INPUT: u8 = 1 << 0;
 pub const CLIENT_CLOSE: u8 = 1 << 1;
+pub const CLIENT_HELD: u8 = 1 << 2;
 pub const SERVER_DATA: u8 = 1 << 0;
 pub const SERVER_JUMP: u8 = 1 << 1;
 
@@ -95,6 +96,7 @@ pub struct ClientPacket {
     pub size_gen: u32,
     pub size: Size,
     pub input: Option<(u64, Vec<u8>)>,
+    pub held: Vec<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +132,17 @@ impl<'a> Reader<'a> {
     fn u64(&mut self) -> Option<u64> {
         self.take().map(u64::from_be_bytes)
     }
+    fn size(&mut self) -> Option<Size> {
+        Some(Size {
+            cols: self.u16()?,
+            rows: self.u16()?,
+            width_px: self.u16()?,
+            height_px: self.u16()?,
+        })
+    }
+    fn ranges(&mut self) -> Vec<(u64, u64)> {
+        std::iter::from_fn(|| Some((self.u64()?, self.u64()?))).collect()
+    }
 }
 
 impl ClientPacket {
@@ -146,17 +159,15 @@ impl ClientPacket {
             ack: r.u64()?,
             keyframe: r.u32()?,
             size_gen: r.u32()?,
-            size: Size {
-                cols: r.u16()?,
-                rows: r.u16()?,
-                width_px: r.u16()?,
-                height_px: r.u16()?,
-            },
+            size: r.size()?,
             input: None,
+            held: Vec::new(),
         };
         if flags & CLIENT_INPUT != 0 {
             let offset = r.u64()?;
             packet.input = Some((offset, r.bytes.to_vec()));
+        } else if flags & CLIENT_HELD != 0 {
+            packet.held = r.ranges();
         }
         Some(packet)
     }
@@ -166,6 +177,8 @@ impl ClientPacket {
         let mut out = Vec::with_capacity(CLIENT_HEADER + 8);
         let flags = if self.input.is_some() {
             CLIENT_INPUT
+        } else if !self.held.is_empty() {
+            CLIENT_HELD
         } else {
             0
         } | if self.close { CLIENT_CLOSE } else { 0 };
@@ -186,6 +199,11 @@ impl ClientPacket {
         if let Some((offset, bytes)) = &self.input {
             out.extend_from_slice(&offset.to_be_bytes());
             out.extend_from_slice(bytes);
+        } else {
+            for (start, end) in &self.held {
+                out.extend_from_slice(&start.to_be_bytes());
+                out.extend_from_slice(&end.to_be_bytes());
+            }
         }
         out
     }
@@ -298,8 +316,15 @@ mod tests {
                 height_px: 480,
             },
             input: Some((4, b"ls\r".to_vec())),
+            held: Vec::new(),
         };
-        assert_eq!(ClientPacket::decode(&client.encode()), Some(client));
+        assert_eq!(ClientPacket::decode(&client.encode()), Some(client.clone()));
+        let holding = ClientPacket {
+            input: None,
+            held: vec![(20, 30), (40, 41)],
+            ..client
+        };
+        assert_eq!(ClientPacket::decode(&holding.encode()), Some(holding));
         let server = ServerPacket {
             jump: true,
             timestamp: 5,

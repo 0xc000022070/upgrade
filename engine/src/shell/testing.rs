@@ -23,5 +23,6 @@ pub fn client_packet(ack: u64) -> ClientPacket {
         size_gen: 0,
         size: Size::default(),
         input: None,
+        held: Vec::new(),
     }
 }

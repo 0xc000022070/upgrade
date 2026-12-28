@@ -18,10 +18,13 @@ const engineNoTimestamp = 0xffff;
 
 const _clientInput = 1 << 0;
 const _clientClose = 1 << 1;
+const _clientHeld = 1 << 2;
 const _serverData = 1 << 0;
 const _serverJump = 1 << 1;
 
 const _ackDelay = Duration(milliseconds: 10);
+const _ackEvery = 4 * (engineMaxPlaintext - engineServerHeader - 8);
+const _maxHeld = 64;
 const _inFlightLimit = 16;
 
 const _recordPty = 1;
@@ -61,6 +64,7 @@ class EngineClientPacket {
     required this.size,
     this.inputOffset,
     this.input,
+    this.held = const [],
   });
 
   final bool close;
@@ -73,14 +77,24 @@ class EngineClientPacket {
   final int? inputOffset;
   final Uint8List? input;
 
+  final List<(int, int)> held;
+
   Uint8List encode() {
     final input = this.input;
     final offset = inputOffset;
     final carries = input != null && offset != null;
-    final out = ByteData(engineClientHeader + (carries ? 8 + input.length : 0));
+    final held = carries ? const <(int, int)>[] : this.held;
+    final out = ByteData(
+      engineClientHeader + (carries ? 8 + input.length : 16 * held.length),
+    );
     out
       ..setUint8(0, engineWireVersion)
-      ..setUint8(1, (carries ? _clientInput : 0) | (close ? _clientClose : 0))
+      ..setUint8(
+        1,
+        (carries ? _clientInput : 0) |
+            (close ? _clientClose : 0) |
+            (held.isEmpty ? 0 : _clientHeld),
+      )
       ..setUint16(2, timestamp & 0xffff)
       ..setUint16(4, timestampReply & 0xffff)
       ..setUint64(6, ack)
@@ -94,6 +108,13 @@ class EngineClientPacket {
     if (carries) {
       out.setUint64(engineClientHeader, offset);
       bytes.setAll(engineClientHeader + 8, input);
+    }
+    var at = engineClientHeader;
+    for (final (start, end) in held) {
+      out
+        ..setUint64(at, start)
+        ..setUint64(at + 8, end);
+      at += 16;
     }
     return bytes;
   }
@@ -275,6 +296,21 @@ class EngineReceiver {
     final fresh = Uint8List.sublistView(data, ack - offset);
     ack = end;
     return _records.add(fresh);
+  }
+
+  List<(int, int)> get held {
+    final ranges = <(int, int)>[];
+    for (final MapEntry(key: start, value: data) in _ahead.entries) {
+      final end = start + data.length;
+      if (ranges.isNotEmpty && start <= ranges.last.$2) {
+        ranges.last = (ranges.last.$1, max(end, ranges.last.$2));
+      } else if (ranges.length == _maxHeld) {
+        break;
+      } else {
+        ranges.add((start, end));
+      }
+    }
+    return ranges;
   }
 
   void forgetAhead() {
@@ -696,12 +732,16 @@ class UdpEngineChannel implements EngineChannel {
       if (event is! EngineExit) _emitted++;
       _events.add(event);
     }
-    if (_receiver.ack != before) {
-      _ackDue ??= now + _ackDelay.inMilliseconds;
-    }
     if (syncing && _outbox.unsent) {
       _transmit();
       return;
+    }
+    if (server.data != null) {
+      if (_receiver.ack == before || _receiver.ack - _ackedTo >= _ackEvery) {
+        _transmit(bare: true);
+        return;
+      }
+      _ackDue ??= now + _ackDelay.inMilliseconds;
     }
     _schedule();
   }
@@ -743,6 +783,7 @@ class UdpEngineChannel implements EngineChannel {
       size: _size,
       inputOffset: inputOffset,
       input: input,
+      held: input == null ? _receiver.held : const [],
     );
   }
 

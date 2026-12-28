@@ -68,6 +68,7 @@ mod tests {
                 height_px: 0,
             },
             input: None,
+            held: Vec::new(),
         }
     }
 

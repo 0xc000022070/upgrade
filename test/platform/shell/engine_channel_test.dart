@@ -245,6 +245,26 @@ void main() {
       expect(decoded.close, isFalse);
     });
 
+    test('a bare packet says what is held past the hole', () {
+      const packet = EngineClientPacket(
+        timestamp: 1,
+        ack: 9,
+        keyframe: 2,
+        sizeGen: 3,
+        size: EngineSize(80, 24),
+        held: [(20, 30), (40, 41)],
+      );
+      final bytes = packet.encode();
+      expect(bytes[1], 4);
+      expect(bytes.sublist(engineClientHeader), [
+        ...[0, 0, 0, 0, 0, 0, 0, 20],
+        ...[0, 0, 0, 0, 0, 0, 0, 30],
+        ...[0, 0, 0, 0, 0, 0, 0, 40],
+        ...[0, 0, 0, 0, 0, 0, 0, 41],
+      ]);
+      expect(decodeClientPacket(bytes)!.held, packet.held);
+    });
+
     test('headers are 30 and 26 bytes, and input fits the plaintext cap', () {
       final bare = EngineClientPacket(
         close: true,
@@ -930,6 +950,26 @@ void main() {
       await channel.rehome();
       expect((await back).input, _bytes('x'));
       await counting.cancel();
+    });
+
+    test('a hole and a repeat are answered at once', () async {
+      final hello = server.next((_) => true);
+      await channel.start();
+      await hello;
+      final synced = server.next((packet) => packet.ack == 4);
+      server.send(_data(0, const [1, 0, 0, 0], jump: true));
+      await synced;
+
+      final hole = server.next((packet) => packet.held.isNotEmpty);
+      server.send(_data(8, const [1, 2]));
+      expect((await hole).ack, 4);
+      final both = server.next((packet) => packet.held.length == 2);
+      server.send(_data(12, const [3]));
+      expect((await both).held, [(8, 10), (12, 13)]);
+
+      final repeat = server.next((_) => true);
+      server.send(_data(0, const [1, 0, 0, 0]));
+      expect((await repeat).ack, 4);
     });
 
     test('closing with end sends the close flag', () async {

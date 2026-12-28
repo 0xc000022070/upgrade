@@ -1,14 +1,46 @@
 use super::rtt::{Clock, Rtt};
 use super::stream::Stream;
-use super::window::Window;
+use super::window::{self, Window};
 use super::wire::{ClientPacket, ServerPacket, NO_TIMESTAMP, SERVER_MAX_DATA};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 pub const HEARTBEAT: Duration = Duration::from_secs(3);
 pub const SILENCE: Duration = Duration::from_secs(60);
 pub const RECENT: Duration = Duration::from_secs(8);
 pub const ACK_DELAY: Duration = Duration::from_millis(20);
+const PHONE_ACK_DELAY: Duration = Duration::from_millis(10);
 const MAX_BACKOFF: u32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Flying,
+    Held,
+    Lost,
+}
+
+#[derive(Debug)]
+struct Sent {
+    start: u64,
+    end: u64,
+    serial: u64,
+    at: Instant,
+    fate: Fate,
+}
+
+impl Sent {
+    fn len(&self) -> u64 {
+        self.end - self.start
+    }
+
+    fn is(&self, fate: Fate) -> bool {
+        self.fate == fate
+    }
+
+    fn overtaken(&self, newest_delivered: u64) -> bool {
+        self.is(Fate::Flying) && self.serial < newest_delivered
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Header {
@@ -22,6 +54,9 @@ pub struct Link {
     window: Window,
     ack: u64,
     cursor: u64,
+    sent: VecDeque<Sent>,
+    serial: u64,
+    newest_delivered: u64,
     last_send: Option<Instant>,
     last_heard: Option<Instant>,
     quiet_since: Option<Instant>,
@@ -38,6 +73,9 @@ impl Link {
             window: Window::default(),
             ack: 0,
             cursor: 0,
+            sent: VecDeque::new(),
+            serial: 0,
+            newest_delivered: 0,
             last_send: None,
             last_heard: None,
             quiet_since: None,
@@ -74,7 +112,6 @@ impl Link {
     }
 
     pub fn heard(&mut self, packet: &ClientPacket, now: Instant) -> Option<Duration> {
-        let first = self.last_heard.is_none();
         let quiet = self
             .last_heard
             .or(self.quiet_since.take())
@@ -87,15 +124,12 @@ impl Link {
         );
         self.last_heard = Some(now);
         let backed_off = std::mem::take(&mut self.backoff) > 0;
-        if packet.ack > self.ack || backed_off {
-            if packet.ack > self.ack && !first {
-                self.window.acknowledged(packet.ack - self.ack);
-            }
-            if packet.ack > self.ack {
-                self.ack = packet.ack;
-            }
-            self.cursor = self.cursor.max(self.ack);
-            self.retransmit_at = (self.cursor > self.ack).then(|| now + self.rto());
+        let delivered = self.deliver(packet);
+        self.window.acknowledged(delivered);
+        self.ack = self.ack.max(packet.ack);
+        self.cursor = self.cursor.max(self.ack);
+        if delivered > 0 || backed_off {
+            self.retransmit_at = (!self.sent.is_empty()).then(|| now + self.rto());
         }
         if packet.input.is_some() || packet.timestamp != NO_TIMESTAMP {
             self.owed_since.get_or_insert(now);
@@ -103,26 +137,121 @@ impl Link {
         quiet
     }
 
+    fn deliver(&mut self, packet: &ClientPacket) -> u64 {
+        let mut delivered = 0;
+        let mut held = packet.held.iter().peekable();
+        for sent in &mut self.sent {
+            while held.next_if(|(_, end)| *end <= sent.start).is_some() {}
+            let has = sent.end <= packet.ack
+                || held
+                    .peek()
+                    .is_some_and(|(start, end)| *start <= sent.start && sent.end <= *end);
+            if has && !sent.is(Fate::Held) {
+                sent.fate = Fate::Held;
+                delivered += sent.len();
+                self.newest_delivered = self.newest_delivered.max(sent.serial);
+            }
+        }
+        self.forget(packet.ack);
+        delivered
+    }
+
+    fn forget(&mut self, floor: u64) {
+        while self.sent.front().is_some_and(|sent| sent.end <= floor) {
+            self.sent.pop_front();
+        }
+        if let Some(first) = self.sent.front_mut() {
+            first.start = first.start.max(floor);
+        }
+    }
+
+    fn give_up(&mut self, lost: impl Fn(usize, &Sent) -> bool) -> u64 {
+        let mut bytes = 0;
+        for (place, sent) in self.sent.iter_mut().enumerate() {
+            if !sent.is(Fate::Lost) && lost(place, sent) {
+                sent.fate = Fate::Lost;
+                bytes += sent.len();
+            }
+        }
+        bytes
+    }
+
+    fn find_lost(&mut self, now: Instant) {
+        let (newest, overdue) = (self.newest_delivered, self.rtt.overdue());
+        let lost = self.give_up(|_, sent| sent.overtaken(newest) && now >= sent.at + overdue);
+        if lost > 0 {
+            self.window.lost(lost);
+        }
+        if self.sent.is_empty() || self.retransmit_at.is_none_or(|at| now < at) {
+            return;
+        }
+        // The first is sent again even if the phone once held it: it is asking for it.
+        let lost = self.give_up(|place, sent| place == 0 || sent.is(Fate::Flying));
+        if self.backoff > 0 {
+            self.window.timed_out();
+        } else {
+            self.window.lost(lost);
+        }
+        self.retransmit_at = None;
+        self.backoff = (self.backoff + 1).min(MAX_BACKOFF);
+    }
+
+    fn flying(&self) -> u64 {
+        self.sent
+            .iter()
+            .filter(|sent| sent.is(Fate::Flying))
+            .map(Sent::len)
+            .sum()
+    }
+
+    fn has_room_for_new(&self, stream: &Stream, flying: u64) -> bool {
+        let floor = self.ack.max(stream.base());
+        let cursor = self.cursor.max(stream.base());
+        cursor < stream.end() && cursor - floor < window::MAX && self.window.admits(flying)
+    }
+
     pub fn transmit(&mut self, now: Instant, stream: &Stream, header: Header) -> Vec<ServerPacket> {
         if !self.is_live(now) {
             return Vec::new();
         }
-        let floor = self.ack.max(stream.base());
-        if self.retransmit_at.is_some_and(|at| now >= at) && self.cursor > floor {
-            self.cursor = floor;
-            self.window.timed_out();
-            self.retransmit_at = None;
-            self.backoff = (self.backoff + 1).min(MAX_BACKOFF);
-        }
+        self.forget(self.ack.max(stream.base()));
+        self.find_lost(now);
         self.cursor = self.cursor.max(stream.base());
 
         let mut packets = Vec::new();
-        while self.cursor < stream.end() && self.window.admits(self.cursor - floor) {
+        let mut flying = self.flying();
+        for place in 0..self.sent.len() {
+            if !self.sent[place].is(Fate::Lost) {
+                continue;
+            }
+            if !self.window.admits(flying) {
+                break;
+            }
+            let (offset, len) = (self.sent[place].start, self.sent[place].len());
+            let Some((bytes, jump)) = stream.read(offset, len as usize) else {
+                break;
+            };
+            flying += len;
+            self.serial += 1;
+            let sent = &mut self.sent[place];
+            (sent.serial, sent.at, sent.fate) = (self.serial, now, Fate::Flying);
+            packets.push(self.packet(now, stream, header, jump, Some((offset, bytes))));
+        }
+        while self.has_room_for_new(stream, flying) {
             let Some((bytes, jump)) = stream.read(self.cursor, SERVER_MAX_DATA) else {
                 break;
             };
             let offset = self.cursor;
             self.cursor += bytes.len() as u64;
+            flying += bytes.len() as u64;
+            self.serial += 1;
+            self.sent.push_back(Sent {
+                start: offset,
+                end: self.cursor,
+                serial: self.serial,
+                at: now,
+                fate: Fate::Flying,
+            });
             packets.push(self.packet(now, stream, header, jump, Some((offset, bytes))));
         }
         if !packets.is_empty() {
@@ -144,7 +273,7 @@ impl Link {
     }
 
     fn rto(&self) -> Duration {
-        self.rtt.rto() * (1 << self.backoff)
+        (self.rtt.rto() + PHONE_ACK_DELAY) * (1 << self.backoff)
     }
 
     fn packet(
@@ -170,13 +299,18 @@ impl Link {
         if !self.is_live(now) {
             return None;
         }
-        let floor = self.ack.max(stream.base());
-        let cursor = self.cursor.max(stream.base());
-        if cursor < stream.end() && self.window.admits(cursor - floor) {
+        let flying = self.flying();
+        let lost = self.sent.iter().any(|sent| sent.is(Fate::Lost));
+        if (lost && self.window.admits(flying)) || self.has_room_for_new(stream, flying) {
             return Some(now);
         }
         [
-            self.retransmit_at.filter(|_| self.cursor > floor),
+            self.retransmit_at.filter(|_| !self.sent.is_empty()),
+            self.sent
+                .iter()
+                .filter(|sent| sent.overtaken(self.newest_delivered))
+                .map(|sent| sent.at + self.rtt.overdue())
+                .min(),
             self.owed_since.map(|at| at + ACK_DELAY),
             self.last_send.map(|at| at + HEARTBEAT),
             self.last_heard.map(|at| at + SILENCE),
@@ -317,7 +451,7 @@ mod tests {
         let mut stream = Stream::default();
         stream.append(b"abc");
         link.heard(&client_packet(0), now);
-        let rto = link.rtt.rto();
+        let rto = link.rto();
         link.transmit(now, &stream, HEADER);
         let mut at = now;
         for doubling in 0..=MAX_BACKOFF + 1 {
@@ -329,6 +463,51 @@ mod tests {
         link.heard(&client_packet(0), at);
         assert_eq!(link.rto(), rto);
         assert_eq!(link.retransmit_at, Some(at + rto));
+    }
+
+    fn holding(ack: u64, held: &[(u64, u64)]) -> ClientPacket {
+        ClientPacket {
+            held: held.to_vec(),
+            ..client_packet(ack)
+        }
+    }
+
+    #[test]
+    fn a_hole_is_filled_alone_without_waiting_for_the_timeout() {
+        const LEN: u64 = SERVER_MAX_DATA as u64;
+        let now = Instant::now();
+        let mut link = Link::new(now);
+        let mut stream = Stream::default();
+        stream.append(&[1; 4 * SERVER_MAX_DATA]);
+        let mut hello = client_packet(0);
+        hello.timestamp_reply = link.clock.stamp(now);
+        link.heard(&hello, now);
+        assert_eq!(link.transmit(now, &stream, HEADER).len(), 4);
+
+        link.heard(&holding(LEN, &[(2 * LEN, 4 * LEN)]), now);
+        assert!(offsets(&link.transmit(now, &stream, HEADER)).is_empty());
+        let late = link.deadline(now, &stream).unwrap();
+        assert!(late < now + link.rtt.rto());
+        assert_eq!(offsets(&link.transmit(late, &stream, HEADER)), vec![LEN]);
+        assert!(offsets(&link.transmit(late, &stream, HEADER)).is_empty());
+
+        link.heard(&client_packet(4 * LEN), late);
+        assert!(link.sent.is_empty());
+    }
+
+    #[test]
+    fn a_packet_the_phone_asks_for_again_is_sent_again() {
+        const LEN: u64 = SERVER_MAX_DATA as u64;
+        let now = Instant::now();
+        let mut link = Link::new(now);
+        let mut stream = Stream::default();
+        stream.append(&[1; 2 * SERVER_MAX_DATA]);
+        link.heard(&client_packet(0), now);
+        link.transmit(now, &stream, HEADER);
+        link.heard(&holding(0, &[(LEN, 2 * LEN)]), now);
+        link.heard(&client_packet(LEN), now);
+        let at = now + link.rto();
+        assert_eq!(offsets(&link.transmit(at, &stream, HEADER)), vec![LEN]);
     }
 
     #[test]

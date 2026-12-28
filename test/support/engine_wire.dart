@@ -5,6 +5,7 @@ import 'package:upgrade/platform/shell/engine_channel.dart';
 
 const _clientInput = 1 << 0;
 const _clientClose = 1 << 1;
+const _clientHeld = 1 << 2;
 const _serverData = 1 << 0;
 const _serverJump = 1 << 1;
 const _recordHeader = 5;
@@ -33,6 +34,11 @@ EngineClientPacket? decodeClientPacket(Uint8List bytes) {
     input: carries
         ? Uint8List.fromList(bytes.sublist(engineClientHeader + 8))
         : null,
+    held: [
+      if (flags & _clientHeld != 0)
+        for (var at = engineClientHeader; at + 16 <= bytes.length; at += 16)
+          (view.getUint64(at), view.getUint64(at + 8)),
+    ],
   );
 }
 

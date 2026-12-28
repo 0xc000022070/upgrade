@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 pub const MIN_RTO: Duration = Duration::from_millis(50);
 pub const MAX_RTO: Duration = Duration::from_millis(1000);
+const MIN_OVERDUE: Duration = Duration::from_millis(5);
 const MAX_SAMPLE: u16 = 5000;
 
 pub struct Clock {
@@ -27,6 +28,7 @@ impl Clock {
 #[derive(Debug, Default)]
 pub struct Rtt {
     smoothed: Option<f64>,
+    latest: f64,
     variance: f64,
     heard: Option<(u16, Instant)>,
 }
@@ -44,6 +46,7 @@ impl Rtt {
             return;
         }
         let sample = f64::from(sample);
+        self.latest = sample;
         match self.smoothed {
             None => {
                 self.smoothed = Some(sample);
@@ -74,6 +77,13 @@ impl Rtt {
     #[cfg(test)]
     pub fn owes_reply(&self) -> bool {
         self.heard.is_some()
+    }
+
+    pub fn overdue(&self) -> Duration {
+        let Some(srtt) = self.smoothed else {
+            return MAX_RTO;
+        };
+        Duration::from_secs_f64(srtt.max(self.latest) * 1.25 / 1000.0).clamp(MIN_OVERDUE, MAX_RTO)
     }
 
     pub fn rto(&self) -> Duration {
