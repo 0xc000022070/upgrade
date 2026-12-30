@@ -154,7 +154,12 @@ const _askFrom = voiceRate;
 
 const _sure = 0.8;
 
-const _askedEnough = voiceRate * 4;
+const _askedEnough = voiceRate * 5;
+
+const _silenceKept = voiceRate * 2;
+
+// Finished without a pause, the library drops the words only its stream wrote.
+const _silenceThatEnds = voiceRate * 16 ~/ 5;
 
 SpeechEngine openTinyAsr(List<String> paths, Say say) {
   final [model, vad, languages] = paths;
@@ -198,7 +203,6 @@ class _TinyAsr implements SpeechEngine {
   Pointer<Void> _session = nullptr;
   var _waiting = Float32List(0);
   var _askAt = _askFrom;
-  String? _last;
 
   @override
   void hear(Float32List samples) {
@@ -207,20 +211,26 @@ class _TinyAsr implements SpeechEngine {
     if (_waiting.length < _askAt) return;
     _askAt = _waiting.length + _askEvery;
     final (language, chance) = _detect();
-    if (language == null) return;
+    if (language == null) {
+      if (_waiting.length > _silenceKept) {
+        _waiting = _waiting.sublist(_waiting.length - _silenceKept);
+        _askAt = _waiting.length + _askEvery;
+      }
+      return;
+    }
     if (chance >= _sure || _waiting.length >= _askedEnough) _begin(language);
   }
 
   @override
   void finish() {
     if (_session == nullptr && _waiting.isNotEmpty) {
-      final (language, chance) = _detect();
-      final last = _last;
-      if (language != null) {
-        _begin(chance >= _sure || last == null ? language : last);
-      }
+      final (language, _) = _detect();
+      if (language != null) _begin(language);
     }
-    if (_session != nullptr) _tell(_library.finish(_session));
+    if (_session != nullptr) {
+      _push(Float32List(_silenceThatEnds));
+      _tell(_library.finish(_session));
+    }
     reset();
   }
 
@@ -242,7 +252,6 @@ class _TinyAsr implements SpeechEngine {
   });
 
   void _begin(String language) {
-    _last = language;
     using((arena) {
       final error = arena<Uint8>(_errorBytes);
       _session = _library.sessionNew(
