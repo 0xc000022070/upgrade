@@ -624,7 +624,7 @@ void main() {
       expect(calls, isEmpty);
       expect(find.text('NO VOICE PACK'), findsOneWidget);
       expect(
-        find.text('GET THE VOICE PACK IN SYS\u00a0·\u00a0VOICE'),
+        find.text('GET A VOICE PACK IN SYS\u00a0·\u00a0VOICE'),
         findsOneWidget,
       );
       dictation().pack = const VoicePackFetching(0.42);

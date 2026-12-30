@@ -2,11 +2,15 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:upgrade/application/voice_pack.dart';
+import 'package:upgrade/data/database.dart';
+import 'package:upgrade/data/repositories/settings_repository.dart';
 import 'package:upgrade/features/settings/voice_block.dart';
+import 'package:upgrade/platform/voice/voice_model.dart';
 import 'package:upgrade/platform/voice/voice_pack.dart';
 import 'package:upgrade/application/providers.dart';
 
@@ -55,8 +59,11 @@ void main() {
     await scratch.delete(recursive: true);
   });
 
-  ModelStore store({List<ModelFile>? files}) => ModelStore(
-    directory: Directory(p.join(scratch.path, 'models', 'voice-pack')),
+  ModelStore store({
+    List<ModelFile>? files,
+    VoiceModel model = VoiceModel.parakeet,
+  }) => ModelStore(
+    directory: Directory(p.join(scratch.path, 'models', model.directory)),
     files:
         files ??
         [
@@ -125,70 +132,134 @@ void main() {
     expect(await model.directory.exists(), isFalse);
   });
 
+  test('a gzipped file is kept unpacked', () async {
+    served['tokens.txt.gz'] = Uint8List.fromList(gzip.encode(_tokens));
+    final model = ModelStore(
+      directory: Directory(p.join(scratch.path, 'models', 'packed')),
+      files: [_file('tokens.txt', _tokens)],
+      url: (file) => Uri.http('127.0.0.1:${server.port}', '/m/${file.name}.gz'),
+    );
+    await model.fetch((_) {});
+    expect(await model.ready(), isTrue);
+    expect(await File(model.path(model.files.first)).readAsBytes(), _tokens);
+  });
+
   group('the toggle', () {
+    late AppDatabase db;
     late ProviderContainer container;
+    final parakeet = voiceModelProvider(VoiceModel.parakeet);
+    final tinyAsr = voiceModelProvider(VoiceModel.tinyAsr);
+
+    ProviderContainer open() => ProviderContainer(
+      retry: noRetry,
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        voicePackStoreProvider.overrideWith(
+          (ref, model) async => store(model: model),
+        ),
+      ],
+    );
 
     setUp(() {
-      container = ProviderContainer(
-        retry: noRetry,
-        overrides: [
-          voicePackStoreProvider.overrideWith((ref) async => store()),
-        ],
-      );
+      db = AppDatabase(NativeDatabase.memory());
+      container = open();
     });
 
-    tearDown(() => container.dispose());
+    tearDown(() async {
+      container.dispose();
+      await db.close();
+    });
 
     test('is off until the pack is fetched, and off deletes it', () async {
-      final pack = container.read(voicePackProvider.notifier);
+      final pack = container.read(parakeet.notifier);
       final pick = container.read(voiceProvider);
-      expect(container.read(voicePackProvider), isA<VoicePackOff>());
+      expect(container.read(parakeet), isA<VoicePackOff>());
       expect(pick(), isNull);
       await pack.enable();
-      expect(container.read(voicePackProvider), isA<VoicePackReady>());
+      expect(container.read(parakeet), isA<VoicePackReady>());
       expect(pick(), isNotNull);
       expect(pick(), same(pack.transcriber));
       await pack.disable();
-      expect(container.read(voicePackProvider), isA<VoicePackOff>());
+      expect(container.read(parakeet), isA<VoicePackOff>());
       expect(pick(), isNull);
       expect(await store().ready(), isFalse);
     });
 
     test('reads on at launch when the files are already there', () async {
       await store().fetch((_) {});
-      container.read(voicePackProvider);
+      container.read(parakeet);
       for (
         var i = 0;
-        i < 200 && container.read(voicePackProvider) is! VoicePackReady;
+        i < 200 && container.read(parakeet) is! VoicePackReady;
         i++
       ) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-      expect(container.read(voicePackProvider), isA<VoicePackReady>());
+      expect(container.read(parakeet), isA<VoicePackReady>());
     });
 
     test('a failed fetch turns it off and says why', () async {
       served.remove('encoder.onnx');
-      await container.read(voicePackProvider.notifier).enable();
-      final state = container.read(voicePackProvider);
+      await container.read(parakeet.notifier).enable();
+      final state = container.read(parakeet);
       expect(state, isA<VoicePackOff>());
-      expect(voicePackSubtitle(state), 'DOWNLOAD FAILED');
+      expect(voicePackSubtitle(VoiceModel.parakeet, state), 'DOWNLOAD FAILED');
+    });
+
+    test('either pack hears alone, and with both the pick does', () async {
+      final pick = container.read(voiceProvider);
+      final large = container.read(parakeet.notifier);
+      final small = container.read(tinyAsr.notifier);
+      await small.enable();
+      expect(container.read(voicePackProvider), isA<VoicePackReady>());
+      expect(pick(), same(small.transcriber));
+      await large.enable();
+      expect(pick(), same(large.transcriber));
+
+      final left = large.transcriber;
+      final choice = container.read(voiceChoiceProvider.notifier);
+      await choice.choose(VoiceModel.tinyAsr);
+      expect(pick(), same(small.transcriber));
+      expect(large.transcriber, isNot(same(left)));
+
+      await small.disable();
+      expect(pick(), same(large.transcriber));
+    });
+
+    test('the pick is there at the next launch', () async {
+      await container
+          .read(voiceChoiceProvider.notifier)
+          .choose(VoiceModel.tinyAsr);
+      expect(
+        await SettingsRepository(db)
+            .text(SettingsRepository.voiceModel, orElse: ''),
+        'tinyAsr',
+      );
+      final next = open();
+      addTearDown(next.dispose);
+      expect(next.read(voiceChoiceProvider), isNull);
+      for (var i = 0; i < 200 && next.read(voiceChoiceProvider) == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(next.read(voiceChoiceProvider), VoiceModel.tinyAsr);
     });
   });
 
   test('the row says what its toggle costs and where it stands', () {
+    String row(
+      VoicePackState state, [
+      VoiceModel model = VoiceModel.parakeet,
+    ]) => voicePackSubtitle(model, state);
     expect(
-      voicePackSubtitle(const VoicePackOff()),
-      '671 MB DOWNLOAD · STAYS ON THE PHONE',
+      row(const VoicePackOff()),
+      '671 MB DOWNLOAD · STAYS ON THE PHONE · 25 LANGUAGES',
     );
     expect(
-      voicePackSubtitle(const VoicePackOff(fault: ModelFault.corrupt)),
-      'PACK CORRUPT',
+      row(const VoicePackOff(), VoiceModel.tinyAsr),
+      '44 MB DOWNLOAD · STAYS ON THE PHONE · EN ES IT PT',
     );
-    expect(
-      voicePackSubtitle(const VoicePackFetching(0.426)),
-      'DOWNLOADING 42%',
-    );
-    expect(voicePackSubtitle(const VoicePackReady()), 'INSTALLED · 671 MB');
+    expect(row(const VoicePackOff(fault: ModelFault.corrupt)), 'PACK CORRUPT');
+    expect(row(const VoicePackFetching(0.426)), 'DOWNLOADING 42%');
+    expect(row(const VoicePackReady()), 'INSTALLED · 671 MB · 25 LANGUAGES');
   });
 }

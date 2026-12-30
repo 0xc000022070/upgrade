@@ -8,6 +8,7 @@ class SettingsRepository {
   static const staticEnabled = 'static_enabled';
 
   static const voiceClaudeCode = 'voice_claude_code';
+  static const voiceModel = 'voice_model';
 
   static const dropsByPriority = 'drops_by_priority';
 

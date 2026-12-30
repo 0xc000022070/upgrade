@@ -11,6 +11,7 @@ let
   engineAndroid = pkgs.callPackage ./engine/android.nix { };
   chatAndroid = pkgs.callPackage ./chat/android.nix { };
   quicAndroid = pkgs.callPackage ./quic/android.nix { };
+  tinyasrAndroid = pkgs.callPackage ./tinyasr/android.nix { };
 
   ghosttySrc = pkgs.callPackage ./ghostty-src.nix { };
   ghosttyVt = pkgs.callPackage ./engine/libghostty-vt.nix { };
@@ -81,6 +82,7 @@ pkgs.mkShell {
   ENGINE_ANDROID_LIBS = engineAndroid;
   CHAT_ANDROID_LIBS = chatAndroid;
   QUIC_ANDROID_LIBS = quicAndroid;
+  TINYASR_ANDROID_LIBS = tinyasrAndroid;
   DEPLOY_ZSTD_ANDROID = "${pkgs.pkgsCross.aarch64-multiplatform-musl.pkgsStatic.zstd.bin}/bin/zstd";
 
   shellHook = ''

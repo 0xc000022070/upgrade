@@ -34,7 +34,7 @@ const _listenWithin = Duration(seconds: 3);
 
 const _playOut = Duration(seconds: 5);
 
-const _getPack = 'GET THE VOICE PACK IN SYS\u00a0·\u00a0VOICE';
+const _getPack = 'GET A VOICE PACK IN SYS\u00a0·\u00a0VOICE';
 
 const _advice = {
   _micDenied: 'ALLOW THE MICROPHONE IN ANDROID SETTINGS',
