@@ -125,7 +125,12 @@ class SendQueue extends Notifier<List<PendingSend>> {
         _put(send._to(send.state, sent: result));
         state = [...state.where((other) => other.id != send.id)];
         toasts.raise(
-          Toast(id: _toastId(send.id), verb: 'SENT', subject: send.title),
+          Toast(
+            id: _toastId(send.id),
+            verb: 'SENT',
+            subject: send.title,
+            landed: true,
+          ),
         );
       case SendFailed(:final reason):
         _put(send._to(result));
@@ -134,6 +139,7 @@ class SendQueue extends Notifier<List<PendingSend>> {
             id: _toastId(send.id),
             verb: 'FAILED',
             subject: '$reason · ${send.title}',
+            landed: false,
             actionLabel: 'RETRY',
             onAction: (ref) async =>
                 ref.read(sendQueueProvider.notifier).retry(send.id),

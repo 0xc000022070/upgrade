@@ -82,6 +82,17 @@ Widget host(AgentPanelState state, {DateTime? now}) => ProviderScope(
   ),
 );
 
+final sendTarget = PathTarget(
+  path: AgentPath(
+    id: 'path-1',
+    hostId: 'a',
+    directory: '~/src/upgrade',
+    label: 'upgrade',
+    createdAt: DateTime.utc(2026, 9, 3),
+  ),
+  host: hostA,
+);
+
 void main() {
   testWidgets('a send still going is a row ahead of the agents', (
     tester,
@@ -94,16 +105,7 @@ void main() {
         .start(
           itemId: 'item-1',
           title: 'a drop on its way',
-          target: PathTarget(
-            path: AgentPath(
-              id: 'path-1',
-              hostId: 'a',
-              directory: '~/src/upgrade',
-              label: 'upgrade',
-              createdAt: DateTime.utc(2026, 9, 3),
-            ),
-            host: hostA,
-          ),
+          target: sendTarget,
           kind: AgentKind.all.last,
           run: (_) => answer.future,
         );
@@ -138,6 +140,48 @@ void main() {
     final failed = tester.widget<Text>(find.text('FAILED'));
     expect(failed.style?.color, UpgradeTokens.house.danger);
     expect(find.text('STARTING'), findsNothing);
+    await tester.pump(toastHold);
+  });
+
+  testWidgets('a failed send keeps its own mark when the one above it leaves', (
+    tester,
+  ) async {
+    final container = ProviderContainer(retry: noRetry);
+    addTearDown(container.dispose);
+    final queue = container.read(sendQueueProvider.notifier);
+    final first = Completer<SendState>();
+    for (final (id, run) in [
+      ('going', first.future),
+      ('failed', Future<SendState>.value(const SendFailed('timed out'))),
+    ]) {
+      queue.start(
+        id: id,
+        itemId: id,
+        title: id,
+        target: sendTarget,
+        kind: AgentKind.all.last,
+        run: (_) => run,
+      );
+    }
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: testTheme,
+          home: Scaffold(body: AgentsPanel(state: snapshotOf(const []))),
+        ),
+      ),
+    );
+    await tester.pump();
+    final spinners = find.byType(DotSpinner);
+    expect(tester.widget<DotSpinner>(spinners.last).landed, isFalse);
+    final mark = tester.state(spinners.last);
+
+    first.complete(const SendSent('wQ:p1'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('going'), findsNothing);
+    expect(tester.state(spinners), same(mark));
     await tester.pump(toastHold);
   });
 

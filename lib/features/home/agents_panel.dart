@@ -203,7 +203,7 @@ class _AgentsBody extends StatelessWidget {
                 answered))
           const SizedBox(height: Spacing.md),
         if (shown.isNotEmpty || active.isNotEmpty || tabs.isNotEmpty) ...[
-          for (final send in shown) _SendRow(send),
+          for (final send in shown) _SendRow(send, key: ValueKey(send.id)),
           for (final row in hosted)
             _AgentRow(
               line: inboxLine(row.agent),
@@ -344,7 +344,7 @@ class _AgentRow extends StatelessWidget {
 }
 
 class _SendRow extends ConsumerWidget {
-  const _SendRow(this.send);
+  const _SendRow(this.send, {super.key});
 
   final PendingSend send;
 
@@ -387,17 +387,7 @@ class _SendRow extends ConsumerWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (failed)
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: statusColor,
-                        shape: BoxShape.circle,
-                      ),
-                    )
-                  else
-                    const DotSpinner(),
+                  DotSpinner(landed: failed ? false : null),
                   const SizedBox(width: Spacing.sm),
                   Text(
                     failed ? 'FAILED' : 'STARTING',

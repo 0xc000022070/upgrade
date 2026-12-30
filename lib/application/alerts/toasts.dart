@@ -17,6 +17,7 @@ class Toast {
     this.actionLabel,
     this.onAction,
     this.busy = false,
+    this.landed,
   });
 
   /// Raising an id that is already up replaces it where it stands, so a state turned over
@@ -36,6 +37,9 @@ class Toast {
 
   /// Something still going: it holds until the same id is raised again with how it ended.
   final bool busy;
+
+  /// How a [busy] strip ended, on the raise that ends it.
+  final bool? landed;
 
   bool get actionable => onAction != null && actionLabel != null;
 

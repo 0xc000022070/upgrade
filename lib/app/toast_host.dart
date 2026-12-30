@@ -270,8 +270,8 @@ class _ToastStripState extends ConsumerState<_ToastStrip>
         child: Row(
           children: [
             const SizedBox(width: Spacing.panelPadding),
-            if (toast.busy) ...[
-              const DotSpinner(),
+            if (toast.busy || toast.landed != null) ...[
+              DotSpinner(landed: toast.landed),
               const SizedBox(width: Spacing.md),
             ],
             Text(toast.verb.toUpperCase(), style: context.tokens.panelHeader),

@@ -6,6 +6,7 @@ import 'package:upgrade/design/components/dot_spinner.dart';
 import 'package:upgrade/design/components/progress_bar.dart';
 import 'package:upgrade/design/components/scan_sweep.dart';
 import 'package:upgrade/design/components/signal_text.dart';
+import 'package:upgrade/design/spacing.dart';
 import 'package:upgrade/design/tokens.dart';
 
 import 'package:upgrade_widgetbook/components/knobs.dart';
@@ -50,6 +51,16 @@ final feedbackComponents = [
         builder: (context) => const Stage(
           children: [
             Specimen('DotSpinner', child: Row(children: [DotSpinner()])),
+            Specimen(
+              'DotSpinner, landed and failed',
+              child: Row(
+                children: [
+                  DotSpinner(landed: true),
+                  SizedBox(width: Spacing.md),
+                  DotSpinner(landed: false),
+                ],
+              ),
+            ),
             Specimen(
               'DelayedSpinner',
               note:
