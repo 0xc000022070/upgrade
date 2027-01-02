@@ -15,8 +15,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
-veilid-core = { version = "=0.5.8", default-features = false, features = ["enable-crypto-vld0", "rt-tokio"] }
-vodozemac = { version = "=0.11.1", default-features = false, features = ["precomputed-tables"] }
+veilid-core = { version = "=0.6.0", default-features = false, features = ["enable-crypto-vld0", "enable-protocol-wss", "rt-tokio"] }
+vodozemac = { version = "=0.11.2", default-features = false, features = ["precomputed-tables"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"

@@ -3,8 +3,9 @@ use crate::protocol::{arg_str, arg_u64_opt, EngineError, EngineResult};
 use crate::services::agents::AgentKind;
 use crate::services::run;
 use crate::util::{now_millis, tmp_path, write_atomic, Durability, Perms, WritePolicy};
-use chrono::{LocalResult, NaiveDate, TimeZone, Utc};
-use chrono_tz::Tz;
+use jiff::civil::Date;
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::{Timestamp, ToSpan};
 use nix::unistd::getuid;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -263,28 +264,27 @@ fn next_due(job: &Job, now: i64) -> Option<i64> {
     if job.repeat == Repeat::Now {
         return Some(now);
     }
-    let zone: Tz = job.timezone.parse().ok()?;
+    let zone = TimeZone::get(&job.timezone).ok()?;
     let (hour, minute) = parse_hhmm(&job.time)?;
     let start = if job.repeat == Repeat::Once {
-        NaiveDate::parse_from_str(&job.date, "%Y-%m-%d").ok()?
+        Date::strptime("%Y-%m-%d", &job.date).ok()?
     } else {
-        Utc.timestamp_opt(now, 0)
-            .single()?
-            .with_timezone(&zone)
-            .date_naive()
+        Timestamp::from_second(now)
+            .ok()?
+            .to_zoned(zone.clone())
+            .date()
     };
     let span = if job.repeat == Repeat::Daily { 370 } else { 1 };
     for offset in 0..span {
-        let Some(day) = start.checked_add_signed(chrono::Duration::days(offset)) else {
+        let Ok(day) = start.checked_add(offset.days()) else {
             break;
         };
-        let Some(local) = day.and_hms_opt(hour, minute, 0) else {
+        let local = zone.to_ambiguous_timestamp(day.at(hour as i8, minute as i8, 0, 0));
+        if matches!(local.offset(), AmbiguousOffset::Gap { .. }) {
             continue;
-        };
-        let stamp = match zone.from_local_datetime(&local) {
-            LocalResult::None => continue,
-            LocalResult::Single(value) => value.timestamp(),
-            LocalResult::Ambiguous(earlier, _) => earlier.timestamp(),
+        }
+        let Ok(stamp) = local.earlier().map(|value| value.as_second()) else {
+            continue;
         };
         if stamp > now {
             return Some(stamp);
@@ -294,22 +294,19 @@ fn next_due(job: &Job, now: i64) -> Option<i64> {
 }
 
 fn label(stamp: i64, zone: &str) -> String {
-    let Ok(zone) = zone.parse::<Tz>() else {
-        return "Finished".into();
-    };
-    match Utc.timestamp_opt(stamp, 0).single() {
-        Some(value) => value
-            .with_timezone(&zone)
-            .format("%Y-%m-%dT%H:%M%:z")
+    match (TimeZone::get(zone), Timestamp::from_second(stamp)) {
+        (Ok(zone), Ok(value)) => value
+            .to_zoned(zone)
+            .strftime("%Y-%m-%dT%H:%M%:z")
             .to_string(),
-        None => "Finished".into(),
+        _ => "Finished".into(),
     }
 }
 
 fn utc_label(stamp: i64) -> String {
-    match Utc.timestamp_opt(stamp, 0).single() {
-        Some(value) => value.format("%Y-%m-%dT%H:%M:%S+00:00").to_string(),
-        None => String::new(),
+    match Timestamp::from_second(stamp) {
+        Ok(value) => value.strftime("%Y-%m-%dT%H:%M:%S+00:00").to_string(),
+        Err(_) => String::new(),
     }
 }
 
@@ -399,14 +396,14 @@ fn validate(value: &Value, now: i64) -> EngineResult<Job> {
     };
 
     let timezone = text(value, "timezone", 100)?;
-    if timezone.parse::<Tz>().is_err() {
+    if TimeZone::get(&timezone).is_err() {
         return Err(EngineError::bad_request("unknown IANA timezone"));
     }
 
     let date = match repeat {
         Repeat::Once => {
             let raw = text(value, "date", 200)?;
-            if NaiveDate::parse_from_str(&raw, "%Y-%m-%d").is_err() {
+            if Date::strptime("%Y-%m-%d", &raw).is_err() {
                 return Err(EngineError::bad_request("invalid date"));
             }
             raw
